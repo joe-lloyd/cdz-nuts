@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { PlaysStore } from './plays.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { PlaysStore, parsePlayContext } from './plays.ts';
 
 test('records plays, clamps runaway durations, and queries them back', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'plays-'));
@@ -24,4 +25,45 @@ test('records plays, clamps runaway durations, and queries them back', () => {
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('keeps what a play was started from, and adds the columns to an older database', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'plays-'));
+  const file = path.join(dir, 'app-plays.db');
+  try {
+    // The table as it was before contexts were recorded.
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE app_plays (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, track_id TEXT NOT NULL,
+      played_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      ms_played INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0)`);
+    old.prepare('INSERT INTO app_plays (track_id, ms_played) VALUES (?, ?)').run('before', 30_000);
+    old.close();
+
+    const store = new PlaysStore(file);
+    store.record('song', 30_000, true, { kind: 'album', id: 'album-1' });
+    store.record('other', 30_000, true);
+    assert.deepEqual(
+      store.all<Record<string, unknown>>('SELECT track_id, context_kind, context_id FROM app_plays ORDER BY id').map((row) => ({ ...row })),
+      [
+        { track_id: 'before', context_kind: null, context_id: null },
+        { track_id: 'song', context_kind: 'album', context_id: 'album-1' },
+        { track_id: 'other', context_kind: null, context_id: null },
+      ],
+    );
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('accepts only the contexts the player sends', () => {
+  assert.deepEqual(parsePlayContext({ kind: 'album', id: ' a1 ' }), { kind: 'album', id: 'a1' });
+  assert.deepEqual(parsePlayContext({ kind: 'station', id: 'artist/Opeth' }), { kind: 'station', id: 'artist/Opeth' });
+  assert.equal(parsePlayContext({ kind: 'album', id: '' }), null);
+  assert.equal(parsePlayContext({ kind: 'album', id: 'x'.repeat(501) }), null);
+  assert.equal(parsePlayContext({ kind: 'nonsense', id: 'x' }), null);
+  assert.equal(parsePlayContext({ kind: 'album', id: 7 }), null);
+  assert.equal(parsePlayContext('album'), null);
+  assert.equal(parsePlayContext(null), null);
 });

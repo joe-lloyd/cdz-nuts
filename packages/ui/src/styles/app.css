@@ -4208,3 +4208,60 @@ body.search-open .search-cancel { display: inline-flex; align-items: center; }
 @media (max-width: 720px) {
   .discogs-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
 }
+
+/* --- recently played ------------------------------------------------------ */
+/* A song's cover is its play button: the whole square, not a target inside it. */
+button.al-art.recent-play {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.recent-play-icon {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity .16s, transform .16s;
+}
+
+.recent-play-icon svg { width: 15px; height: 15px; fill: currentColor; margin-left: 2px; }
+
+.recent-song:hover .recent-play-icon,
+.recent-play:focus-visible .recent-play-icon,
+.recent-song.playing .recent-play-icon,
+.recent-song.paused .recent-play-icon { opacity: 1; transform: none; }
+
+/* Touch has no hover, so the button is always there. */
+@media (hover: none) {
+  .recent-play-icon { opacity: 1; transform: none; }
+}
+
+.recent-song.playing { border-color: var(--accent); }
+
+/* A station has no cover: the same four bars as the Radio page, large. */
+.station-tile {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: var(--accent-soft);
+}
+
+.station-tile .station-wave { height: 34%; gap: 6%; margin: 0; width: 34%; justify-content: center; }
+.station-tile .station-wave i { width: 14%; opacity: .85; }
+
+.al-card .al-body .sub a { color: inherit; }

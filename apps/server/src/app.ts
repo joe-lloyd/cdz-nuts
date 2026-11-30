@@ -32,7 +32,7 @@ import { resolveViaSearch } from './musicbrainz.ts';
 import {
   chooseContinuation, type ContinuationAlbum,
 } from './continuation.ts';
-import { APP_PLAYS_FILE, PlaysStore } from './plays.ts';
+import { APP_PLAYS_FILE, PlaysStore, parsePlayContext } from './plays.ts';
 import {
   LIB_ALBUM_PREFIX, PROVENANCE_FILE, ProvenanceStore, RG_ALBUM_PREFIX, albumMatchKey, albumNameKey, badgeOf, libAlbumId, libAlbumIdForFolder, releaseGroupCover,
   libTrackId,
@@ -1647,6 +1647,150 @@ function libraryOnlyAlbums(artistName: string, listed: { name: string; editions:
   });
 }
 
+/** One play as "recently played" reads it: when, which song, and what it was played as. */
+type RecentPlay = { played_at: string; track_id: string; kind: string | null; context_id: string | null };
+
+/** How far back each source is read. Enough for weeks of listening, cheap to sort. */
+const RECENT_SCAN = 3000;
+
+/**
+ * What a Spotify play was played as, in the app's own terms. Spotify names a
+ * context by URI (`spotify:album:<id>`); no context, or the Liked Songs
+ * collection, means the song was picked on its own.
+ */
+function spotifyPlayContext(type: string | null, uri: string | null, trackId: string): { kind: string; id: string } {
+  const id = String(uri ?? '').split(':').pop() ?? '';
+  if (id && (type === 'album' || type === 'playlist' || type === 'artist')) return { kind: type, id };
+  return { kind: 'track', id: trackId };
+}
+
+/**
+ * Recently played, by what you played: the albums you put on, the songs you
+ * picked one at a time, the playlists and stations you started, and every
+ * artist you heard. Newest first, each listed once.
+ *
+ * Spotify's plays count as well as this player's, as they do on Plays.
+ * A play from before contexts were recorded counts only towards its artist:
+ * whether it was a song or part of an album is not known.
+ */
+function recentlyPlayed(limit: number) {
+  const plays: RecentPlay[] = [
+    ...appPlays.all<RecentPlay>(
+      `SELECT played_at, track_id, context_kind AS kind, context_id
+         FROM app_plays ORDER BY played_at DESC LIMIT ?`, RECENT_SCAN),
+    ...(query(`SELECT played_at, track_id, context_type, context_uri
+                 FROM plays ORDER BY played_at DESC LIMIT ?`, RECENT_SCAN) as
+      { played_at: string; track_id: string; context_type: string | null; context_uri: string | null }[])
+      .map((play) => {
+        const context = spotifyPlayContext(play.context_type, play.context_uri, play.track_id);
+        return { played_at: play.played_at, track_id: play.track_id, kind: context.kind, context_id: context.id };
+      }),
+  ].sort((a, b) => String(b.played_at).localeCompare(String(a.played_at)));
+
+  const tracks = new Map<string, TasteTrack | null>();
+  const trackOf = (id: string) => {
+    if (!tracks.has(id)) {
+      try { tracks.set(id, tasteTrack(id)); } catch { tracks.set(id, null); }
+    }
+    return tracks.get(id)!;
+  };
+  // A library artist has a page only under the exact credit its albums carry.
+  let libraryArtists: Set<string> | null = null;
+  const artistIdOf = (name: string | null | undefined): string | null => {
+    const credit = String(name ?? '').trim();
+    if (!credit) return null;
+    const known = artistIdForName(credit);
+    if (known) return known;
+    libraryArtists ??= new Set(provenance.albums().map((album) => String(album.artists ?? '')));
+    return libraryArtists.has(credit) ? `local-artist:${credit}` : null;
+  };
+
+  type Seen = { played_at: string; autoplay?: boolean };
+  const lists = {
+    songs: new Map<string, Seen>(), albums: new Map<string, Seen>(), artists: new Map<string, Seen>(),
+    playlists: new Map<string, Seen>(), stations: new Map<string, Seen>(),
+  };
+  const note = (list: Map<string, Seen>, id: string | null | undefined, seen: Seen) => {
+    if (id && !list.has(id) && list.size < limit) list.set(id, seen);
+  };
+  const full = () => lists.songs.size >= limit && lists.albums.size >= limit && lists.artists.size >= limit;
+
+  for (const play of plays) {
+    if (full()) break;
+    const seen = { played_at: play.played_at };
+    switch (play.kind) {
+      case 'track': note(lists.songs, play.track_id, seen); break;
+      case 'album': note(lists.albums, play.context_id, seen); break;
+      // The player went on to this record by itself. It still played, so it
+      // is listed, and marked so it does not pass for a choice.
+      case 'autoplay': note(lists.albums, play.context_id, { ...seen, autoplay: true }); break;
+      case 'playlist': note(lists.playlists, play.context_id, seen); break;
+      case 'station': note(lists.stations, play.context_id, seen); break;
+      case 'artist': note(lists.artists, play.context_id, seen); break;
+      default: break;
+    }
+    if (lists.artists.size < limit) note(lists.artists, artistIdOf(trackOf(play.track_id)?.artists), seen);
+  }
+
+  const songs = [...lists.songs].flatMap(([id, seen]) => {
+    const track = trackOf(id);
+    if (!track) return [];
+    return [{
+      ...track,
+      album: albumDisplayName(track.album_id, track.album) || null,
+      played_at: seen.played_at,
+      ...(/^(localtrack|libtrack|setlist:)/.test(id) ? { local: 1 } : {}),
+    }];
+  });
+
+  const albums = [...lists.albums].flatMap(([id, seen]) => {
+    try {
+      const found = api['/api/album']!(new URLSearchParams({ id })) as
+        { album: Record<string, unknown> | null; artists: { name: string }[] };
+      if (!found.album) return [];
+      return [{
+        ...found.album,
+        id: found.album.id ?? id,
+        artists: found.artists.map((artist) => artist.name).filter(Boolean).join(', '),
+        played_at: seen.played_at,
+        ...(seen.autoplay ? { autoplay: 1 } : {}),
+      }];
+    } catch (error) {
+      console.error(`recently played: album ${id}:`, (error as Error).message);
+      return [];
+    }
+  });
+
+  const artists = [...lists.artists].flatMap(([id, seen]) => {
+    if (id.startsWith('local-artist:')) {
+      return [{ id, name: id.slice('local-artist:'.length), image_url: null, played_at: seen.played_at }];
+    }
+    const artist = query('SELECT id, name, image_url, genres FROM artists WHERE id = ?', id)[0] as Record<string, unknown> | undefined;
+    return artist ? [{ ...artist, played_at: seen.played_at }] : [];
+  });
+
+  let playlists: Record<string, unknown>[] = [];
+  if (lists.playlists.size) {
+    const byId = new Map((api['/api/playlists']!(new URLSearchParams()) as Record<string, unknown>[])
+      .map((playlist) => [String(playlist.id), playlist]));
+    playlists = [...lists.playlists].flatMap(([id, seen]) => {
+      const playlist = byId.get(id);
+      return playlist ? [{ ...playlist, played_at: seen.played_at }] : [];
+    });
+  }
+
+  // A station's id is its path under /radio/: a kind, then the seed.
+  const stations = [...lists.stations].flatMap(([id, seen]) => {
+    const slash = id.indexOf('/');
+    const kind = id.slice(0, slash);
+    const seed = id.slice(slash + 1);
+    if (slash < 1 || !seed) return [];
+    return [{ id, kind, seed, played_at: seen.played_at }];
+  });
+
+  return { songs, albums, artists, playlists, stations };
+}
+
 const api: Record<string, (params: URLSearchParams) => unknown | Promise<unknown>> = {
   '/api/player/status': (params) => jellyfin.status(params.get('refresh') === '1'),
 
@@ -2694,6 +2838,13 @@ const api: Record<string, (params: URLSearchParams) => unknown | Promise<unknown
       .slice(0, 300);
   },
 
+  // Recently played, by what was played: albums, songs, artists, playlists
+  // and stations, each newest first. See recentlyPlayed.
+  '/api/recent': (params) => {
+    const limit = Math.min(Math.max(Math.round(Number(params.get('limit') ?? 24)) || 24, 1), 100);
+    return recentlyPlayed(limit);
+  },
+
   // Newest finished downloads, by what is actually on disk.
   // "The last 24 hours, or the newest 50, whichever is more." A quiet day
   // still fills the page, and a heavy one is never truncated at an arbitrary
@@ -3298,7 +3449,7 @@ async function route(req: Request, res: Reply): Promise<void> {
         return;
       }
       try {
-        const body = JSON.parse(text) as { id?: string; msPlayed?: number; completed?: boolean };
+        const body = JSON.parse(text) as { id?: string; msPlayed?: number; completed?: boolean; context?: unknown };
         const track = tasteTrack(String(body.id ?? ''));
         const ms = Number(body.msPlayed);
         // Server-enforced Spotify-style threshold: under 20s is a skim, not a play.
@@ -3306,7 +3457,9 @@ async function route(req: Request, res: Reply): Promise<void> {
           res.writeHead(422, { 'content-type': 'application/json' }).end(JSON.stringify({ recorded: false }));
           return;
         }
-        appPlays.record(track.id, ms, Boolean(body.completed));
+        // What the play was started from, which "recently played" lists.
+        // An older app sends none, and its plays count for the artist only.
+        appPlays.record(track.id, ms, Boolean(body.completed), parsePlayContext(body.context));
         scrobble(track, ms);
         res.writeHead(204).end();
       } catch {

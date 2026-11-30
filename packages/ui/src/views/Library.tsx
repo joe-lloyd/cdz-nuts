@@ -1,10 +1,10 @@
 import { Fragment, useState } from 'react';
-import { Link, useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
   useArtists, useLatest, useLibraryAlbums, useLikedTracks,
-  usePlaylists, usePlaylistTracks, usePlays, useSavedAlbums,
+  usePlaylists, usePlaylistTracks, usePlays, useRecent, useSavedAlbums,
 } from '../api/hooks.ts';
 import { get, post, qs } from '../api/client.ts';
 import { ago, day, dur, shortDay, threeLetters } from '../lib/format.ts';
@@ -12,6 +12,9 @@ import { useDebounced } from '../lib/useDebounced.ts';
 import { AlbumCell, TrackHeader, TrackRow } from '../components/rows.tsx';
 import { Badges, Collage, coversOf, Empty, GenreChips, Pic, Skeleton, SpotifyButton } from '../components/primitives.tsx';
 import { CollectionPlay, PlayScope } from '../components/PlayScope.tsx';
+import {
+  RecentAlbumsRow, RecentArtistGrid, RecentArtistsRow, RecentCard, RecentSongRows, RecentSongsRow, mixRecent,
+} from '../components/Recent.tsx';
 import type { Track } from '../api/types.ts';
 
 export function Artists() {
@@ -25,6 +28,7 @@ export function Artists() {
 
   return (
     <>
+      <RecentArtistsRow />
       <div className="tools">
         <div className="seg">
           <button type="button" className={followedOnly ? undefined : 'on'} aria-pressed={!followedOnly} onClick={() => setFollowedOnly(false)}>All artists</button>
@@ -61,6 +65,7 @@ export function Songs() {
   // A song liked here and on Spotify is one song, listed once.
   const rows = [...new Map((data ?? []).filter(t => !t.removed_at).map(t => [t.id, t])).values()];
   return <>
+    <RecentSongsRow />
     <h2>All liked songs <span className="count">{rows.length.toLocaleString()}</span></h2>
     {rows.length ? <PlayScope tracks={rows}><div className="rows liked-page">
       <TrackHeader date="Liked" />
@@ -78,6 +83,7 @@ export function Albums() {
 
   return (
     <>
+      <RecentAlbumsRow />
       {savedRows.length ? (
         <>
           <h2>Saved <span className="count">{savedRows.length}</span></h2>
@@ -158,6 +164,7 @@ export function PlaylistDetail() {
   if (tracks.isPending) return <Skeleton label="Loading playlist…" hero rows={4} />;
   const rows = tracks.data ?? [];
   const meta = playlists.data?.find((p) => p.id === id);
+  const playlistContext = id ? { kind: 'playlist' as const, id } : undefined;
   return (
     <>
       {meta ? (
@@ -172,7 +179,7 @@ export function PlaylistDetail() {
           {meta.description ? <p className="pl-desc">{meta.description}</p> : null}
           {rows.length || meta.source !== 'local' ? (
             <div className="hero-actions">
-              {rows.length ? <CollectionPlay tracks={rows} label="Play playlist" /> : null}
+              {rows.length ? <CollectionPlay tracks={rows} label="Play playlist" context={playlistContext} /> : null}
               {meta.source !== 'local' && id ? <SpotifyButton type="playlist" id={id} /> : null}
             </div>
           ) : null}
@@ -181,7 +188,7 @@ export function PlaylistDetail() {
       ) : null}
       {meta?.source === 'local' && id ? <PlaylistEditor id={id} name={meta.name} description={meta.description ?? ''} tracks={rows} /> : null}
       {rows.length ? <h2>Songs <span className="count">{rows.length}</span></h2> : null}
-      <PlayScope tracks={rows}>
+      <PlayScope tracks={rows} context={playlistContext}>
         <div className="rows">
           {rows.length ? <TrackHeader rank date="Added" /> : null}
           {rows.length ? rows.map((t) => (
@@ -231,7 +238,68 @@ export function Latest() {
   );
 }
 
+/** The views of Recently played, in the order the switch shows them. */
+const RECENT_VIEWS = {
+  all: 'Everything', albums: 'Albums', songs: 'Songs', artists: 'Artists', history: 'Every play',
+} as const;
+type RecentView = keyof typeof RECENT_VIEWS;
+
+/**
+ * Recently played, by what was played: the album you put on, the song you
+ * picked, the artists you heard. "Every play" is the song-by-song history
+ * this page used to be, from Spotify and from here.
+ */
 export function Plays() {
+  const [params, setParams] = useSearchParams();
+  const asked = params.get('view');
+  const view: RecentView = asked && asked in RECENT_VIEWS ? asked as RecentView : 'all';
+  const choose = (next: RecentView) => setParams(next === 'all' ? {} : { view: next }, { replace: true });
+  return (
+    <>
+      <div className="tools">
+        <div className="seg" role="group" aria-label="Show">
+          {(Object.keys(RECENT_VIEWS) as RecentView[]).map((key) => (
+            <button key={key} type="button" className={view === key ? 'on' : undefined} aria-pressed={view === key} onClick={() => choose(key)}>
+              {RECENT_VIEWS[key]}
+            </button>
+          ))}
+        </div>
+      </div>
+      {view === 'history' ? <PlayHistory /> : <RecentList view={view} />}
+    </>
+  );
+}
+
+function RecentList({ view }: { view: Exclude<RecentView, 'history'> }) {
+  const { data, isPending, error } = useRecent();
+  if (isPending) return <Skeleton label="Loading recently played…" />;
+  if (error) return <Empty>{error.message}</Empty>;
+  const none = <Empty>Nothing here yet. Play an album or a song and it shows up here.</Empty>;
+  if (view === 'albums') {
+    const albums = data?.albums ?? [];
+    return albums.length ? (
+      <div className="al-grid">
+        {albums.map((album) => <RecentCard key={album.id} entry={{ type: 'album', at: album.played_at, key: album.id ?? '', album }} />)}
+      </div>
+    ) : none;
+  }
+  if (view === 'songs') {
+    const songs = data?.songs ?? [];
+    return songs.length ? <RecentSongRows songs={songs} /> : none;
+  }
+  if (view === 'artists') {
+    const artists = data?.artists ?? [];
+    return artists.length ? <RecentArtistGrid artists={artists} /> : none;
+  }
+  const entries = mixRecent(data);
+  return entries.length ? (
+    <div className="al-grid">
+      {entries.map((entry) => <RecentCard key={entry.key} entry={entry} />)}
+    </div>
+  ) : none;
+}
+
+function PlayHistory() {
   const { data, isPending } = usePlays();
   if (isPending) return <Skeleton label="Loading plays…" />;
   const all = data ?? [];

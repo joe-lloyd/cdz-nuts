@@ -117,6 +117,24 @@ export interface Playlist extends Tombstoned {
   total_tracks?: number | null;
 }
 
+/**
+ * What a play was started from. Sent with every play the player reports, so
+ * "recently played" can list the album you put on rather than its songs.
+ * `autoplay` is a record the player went on to by itself.
+ */
+export type PlayContextKind = 'track' | 'album' | 'playlist' | 'artist' | 'station' | 'autoplay';
+export interface PlayContext { kind: PlayContextKind; id: string }
+
+/** GET /api/recent: each list newest first, each item once. */
+export interface Recent {
+  albums: Array<Album & { played_at: string; autoplay?: number | null }>;
+  songs: Array<Track & { played_at: string }>;
+  artists: Array<Artist & { played_at: string }>;
+  playlists: Array<Playlist & { played_at: string }>;
+  /** `id` is the station's path under /radio/. */
+  stations: Array<{ id: string; kind: string; seed: string; played_at: string }>;
+}
+
 export interface Overview {
   counts: {
     tasteArtists: number; liked: number; albums: number; playlists: number;

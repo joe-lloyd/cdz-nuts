@@ -17,7 +17,8 @@ import {
   absoluteUrl, hasNativeHost, installNativeCommands, sendGone, sendNowPlaying,
 } from './nativeBridge.ts';
 import { ApiError, get, getFresh, post } from '../api/client.ts';
-import type { Continuation, Lyrics, PlayerStatus, ResolveResult, Track } from '../api/types.ts';
+import { PLAYED_EVENT } from './events.ts';
+import type { Continuation, Lyrics, PlayContext, PlayerStatus, ResolveResult, Track } from '../api/types.ts';
 
 const STORAGE_KEY = 'music-taste-player-v1';
 const OFFSETS_KEY = 'music-taste-lyric-offsets-v1';
@@ -156,6 +157,8 @@ export interface QueueItem {
   imageUrl?: string | undefined;
   continuationAlbumId?: string | undefined;
   recordingMbid?: string | null | undefined;
+  /** What this song was started from, reported with its play. */
+  context?: PlayContext | undefined;
 }
 
 export type BarState = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
@@ -236,7 +239,7 @@ class PlayerEngine {
   private continuationStopped = false;
   private continuationRetryAt = 0;
 
-  private playLog: { trackId: string; ms: number; lastT: number } | null = null;
+  private playLog: { trackId: string; ms: number; lastT: number; context: PlayContext | undefined } | null = null;
   private pendingResume: { id: string; pos: number } | null = null;
   private lastPositionSave = 0;
 
@@ -532,6 +535,8 @@ class PlayerEngine {
           imageUrl: t.image_url ?? '',
           continuationAlbumId: t.continuation_album_id ?? data.album?.id ?? '',
           recordingMbid: t.recording_mbid ?? null,
+          // Listed under recently played albums, marked as the player's pick.
+          ...(data.album?.id ? { context: { kind: 'autoplay' as const, id: data.album.id } } : {}),
         })), { allowPlayedDuplicates: Boolean(data.reset) });
         if (!added) { this.continuationStopped = true; return 0; }
         this.rememberContinuationAlbum(data.album?.id);
@@ -1431,7 +1436,12 @@ class PlayerEngine {
 
   // --- play logging -------------------------------------------------------
 
-  private startPlayLog(trackId: string) { this.playLog = { trackId, ms: 0, lastT: 0 }; }
+  private startPlayLog(trackId: string) {
+    // The item is read now, while it is the current one: by the time the
+    // play is flushed the cursor may already have moved on.
+    const context = this.queue[this.queueIndex]?.context;
+    this.playLog = { trackId, ms: 0, lastT: 0, context };
+  }
 
   private tickPlayLog() {
     if (!this.playLog) return;
@@ -1446,16 +1456,18 @@ class PlayerEngine {
     const log = this.playLog;
     this.playLog = null;
     if (!log || log.ms < 20000) return;
-    const body = JSON.stringify({ id: log.trackId, msPlayed: Math.round(log.ms), completed });
+    const body = JSON.stringify({ id: log.trackId, msPlayed: Math.round(log.ms), completed, context: log.context });
+    // Recently played refreshes itself when it hears this.
+    const reported = () => { try { window.dispatchEvent(new Event(PLAYED_EVENT)); } catch { /* no window */ } };
     try {
-      if (navigator.sendBeacon?.('/api/player/played', new Blob([body], { type: 'application/json' }))) return;
+      if (navigator.sendBeacon?.('/api/player/played', new Blob([body], { type: 'application/json' }))) { reported(); return; }
     } catch {
       // WKWebView rejects beacons to homelab:// with a synchronous TypeError.
       // The desktop protocol supports fetch, so report through it instead.
     }
     fetch('/api/player/played', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true,
-    }).catch(() => {});
+    }).then(reported, () => {});
   }
 
   // --- lyrics -------------------------------------------------------------

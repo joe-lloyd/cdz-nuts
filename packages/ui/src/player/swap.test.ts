@@ -215,3 +215,38 @@ test.each([2, 32])('a finished song advances in a %i-track queue when the deskto
     Reflect.deleteProperty(navigator, 'sendBeacon');
   }
 });
+
+test('a play is reported with what it was played from, and announced', async () => {
+  const heard = vi.fn();
+  window.addEventListener('music:played', heard);
+  Object.defineProperty(navigator, 'sendBeacon', { configurable: true, value: () => {
+    throw new TypeError('Beacons can only be sent over HTTP(S)');
+  } });
+  try {
+    const album = { kind: 'album' as const, id: 'album-ctx' };
+    player.setQueue([
+      { id: 'ctx-0', name: 'One', artists: 'Someone', durationMs: 210_000, context: album },
+      { id: 'ctx-1', name: 'Two', artists: 'Someone', durationMs: 210_000, context: album },
+    ], 'ctx-0', false);
+    await player.playAt(0);
+    const first = withSrc('ctx-0')!;
+    for (let second = 1; second <= 21; second += 1) {
+      first.currentTime = second;
+      first.fire('timeupdate');
+    }
+    first.currentTime = 210;
+    first.pause();
+    first.fire('pause');
+    first.fire('ended');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledWith('/api/player/played', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'ctx-0', msPlayed: 21000, completed: true, context: album }),
+      keepalive: true,
+    });
+    expect(heard).toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('music:played', heard);
+    Reflect.deleteProperty(navigator, 'sendBeacon');
+  }
+});
