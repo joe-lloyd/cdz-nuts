@@ -109,6 +109,12 @@ export function Station() {
   const value = params['*'];
   const [search] = useSearchParams();
   const stationKey = JSON.stringify([kind, value, kind === 'track' ? search.toString() : '']);
+  // The station as "recently played" lists it: its path under /radio/, which
+  // is also how it is opened again from there.
+  const station = {
+    kind: 'station' as const,
+    id: `${kind ?? ''}/${value ?? ''}${kind === 'track' && search.toString() ? `?${search.toString()}` : ''}`,
+  };
   const { data, isPending, error, refetch } = useStation(kind, value, kind === 'track' ? {
     artist: search.get('artist') ?? '', title: search.get('title') ?? '', mbid: search.get('mbid') ?? '',
   } : undefined);
@@ -168,7 +174,7 @@ export function Station() {
         if (Object.keys(nextStates).length) setStates((prev) => ({ ...prev, ...nextStates }));
         // Straight onto the end of the queue, so a station already playing
         // carries on into tracks it just went and got.
-        if (arrived.length) player.append(arrived.map(toQueueItem));
+        if (arrived.length) player.append(arrived.map((t) => toQueueItem(t, station)));
       } catch { /* the next tick tries again */ }
       if (!live) return;
       topUp();
@@ -217,7 +223,7 @@ export function Station() {
           {basis ? <div className="meta dim">{basis}</div> : null}
         </div>
         <div className="hero-actions">
-          <button className="primary-action play-station" type="button" disabled={!playable.length} onClick={() => playAll(playable, false)}>
+          <button className="primary-action play-station" type="button" disabled={!playable.length} onClick={() => playAll(playable, false, station)}>
             {PLAY_ICON} Play station
           </button>
           {kind === 'track' && seed ? (
@@ -228,7 +234,7 @@ export function Station() {
       </div>
 
       {/* A station does not continue into album autoplay when it runs out. */}
-      <PlayScope tracks={playable} continueAfter={false}>
+      <PlayScope tracks={playable} continueAfter={false} context={station}>
         <div className="rows">
           {rows.map((t, i) => t.pending ? (
             <div className="row radio-pending" key={`${keyOf(t)}-${i}`}>

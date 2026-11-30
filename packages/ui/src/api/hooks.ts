@@ -5,12 +5,14 @@
 // counters that existed only to drop out-of-order responses. Query does both,
 // and does them for every caller at once.
 
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 
 import { ApiError, get, getFresh, qs } from './client.ts';
+import { PLAYED_EVENT } from '../player/events.ts';
 import type {
   Album, AlbumDetail, Artist, ArtistDetail, Cds, Continuation, Events,
-  ListenBrainz, Overview, PlayerStatus, Playlist, Provenance, RadioStation,
+  ListenBrainz, Overview, PlayerStatus, Playlist, Provenance, RadioStation, Recent,
   Releases, Stats, Track, Upgrades, Wrapped,
 } from './types.ts';
 
@@ -59,6 +61,30 @@ export const useLibraryAlbums = () => query<Album[]>(['albums', 'library'], '/ap
 export const usePlaylists = () => query<Playlist[]>(['playlists'], '/api/playlists');
 export const useLikedTracks = () => query<Track[]>(['tracks', 'liked'], '/api/tracks');
 export const usePlays = () => query<Track[]>(['plays'], '/api/plays');
+/**
+ * Recently played. Fresh for a short while only, and refreshed whenever the
+ * player reports a play, so coming back to Home after an album shows it.
+ */
+export function useRecent(): UseQueryResult<Recent> {
+  const client = useQueryClient();
+  // The player says when it has reported a play; the list then catches up
+  // without a reload. The pause gives a beacon time to land first.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const played = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void client.invalidateQueries({ queryKey: ['recent'] }), 1500);
+    };
+    window.addEventListener(PLAYED_EVENT, played);
+    // The timer is left to run: a list nobody shows is only marked stale, and
+    // the next page to show it fetches it fresh.
+    return () => { window.removeEventListener(PLAYED_EVENT, played); };
+  }, [client]);
+  return useQuery({
+    queryKey: ['recent'], queryFn: () => get<Recent>('/api/recent?limit=48'),
+    staleTime: 20_000,
+  });
+}
 export const useLatest = () => query<Album[]>(['latest'], '/api/latest');
 export const useEvents = () => query<Events>(['events'], '/api/events');
 export const useListenBrainz = () => query<ListenBrainz>(['listenbrainz'], '/api/listenbrainz');

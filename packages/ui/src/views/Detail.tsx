@@ -33,6 +33,9 @@ export function AlbumDetail() {
   ].filter(Boolean);
 
   const discs = [...new Set(tracks.map((t) => t.disc_number ?? 1))].sort((a, b) => a - b);
+  // Played from here, it is the album that was played.
+  const albumId = album.id ?? id;
+  const albumContext = albumId ? { kind: 'album' as const, id: albumId } : undefined;
   // The canonical is named separately, so it is not also "listed as".
   const editions = (data!.editions ?? []).filter((e) => e.id !== data!.canonical?.id);
 
@@ -71,7 +74,7 @@ export function AlbumDetail() {
           <div className="hero-actions">
             <AlbumLikeButton album={album} />
             {album.downloaded && tracks.length ? (
-              <CollectionPlay tracks={tracks} label="Play album" />
+              <CollectionPlay tracks={tracks} label="Play album" context={albumContext} />
             ) : null}
             {album.local || !album.id ? null : <SpotifyButton type="album" id={album.id} />}
             <BandcampButton
@@ -85,7 +88,7 @@ export function AlbumDetail() {
       {album.id && !album.local && !(album.downloaded && album.total_tracks && tracks.length >= album.total_tracks) ? <AlbumImport id={album.id} artist={data!.artists.map(a => a.name).join(', ')} album={album.name} /> : null}
       <h2>Songs {tracks.length ? <span className="count">{tracks.length} in your archive</span> : null}</h2>
       {tracks.length ? (
-        <PlayScope tracks={tracks}>
+        <PlayScope tracks={tracks} context={albumContext}>
           {discs.map((disc) => (
             <div key={disc}>
               {discs.length > 1 ? <h2>Disc {disc}</h2> : null}
@@ -164,6 +167,7 @@ export function ArtistDetail() {
   const ranks = data!.topRanks.map((r) => `#${r.rank} ${RANK_LABEL[r.time_range] ?? r.time_range}`);
   const likedNow = data!.liked.filter((t) => !t.removed_at);
   const likedOnce = data!.liked.filter((t) => t.removed_at);
+  const artistContext = { kind: 'artist' as const, id: artist.id };
 
   return (
     <>
@@ -178,7 +182,7 @@ export function ArtistDetail() {
           <div className="hero-actions">
             <ArtistLikeButton artist={artist} />
             {likedNow.length ? (
-              <CollectionPlay tracks={likedNow} label="Play liked songs" />
+              <CollectionPlay tracks={likedNow} label="Play liked songs" context={artistContext} />
             ) : null}
             {!artist.id.startsWith('local-artist:') && <SpotifyButton type="artist" id={artist.id} />}
             <BandcampButton query={artist.name} type="b" />
@@ -192,7 +196,7 @@ export function ArtistDetail() {
       {likedNow.length ? (
         <>
           <h2>Liked songs</h2>
-          <PlayScope tracks={likedNow}>
+          <PlayScope tracks={likedNow} context={artistContext}>
             <div className="rows">
               <TrackHeader date="Liked" />
               {likedNow.map((t) => <TrackRow key={t.id} track={t} date={day(t.added_at)} />)}
@@ -203,7 +207,7 @@ export function ArtistDetail() {
       {likedOnce.length ? (
         <>
           <h2>Liked once</h2>
-          <PlayScope tracks={likedOnce}>
+          <PlayScope tracks={likedOnce} context={artistContext}>
             <div className="rows">
               {likedOnce.map((t) => <TrackRow key={t.id} track={t} date={day(t.added_at)} removed="Unliked on Spotify" />)}
             </div>

@@ -32,7 +32,8 @@ import { resolveViaSearch } from './musicbrainz.ts';
 import {
   chooseContinuation, type ContinuationAlbum,
 } from './continuation.ts';
-import { APP_PLAYS_FILE, PlaysStore } from './plays.ts';
+import { APP_PLAYS_FILE, PlaysStore, parsePlayContext } from './plays.ts';
+import { creditArtistIds } from './credits.ts';
 import {
   LIB_ALBUM_PREFIX, PROVENANCE_FILE, ProvenanceStore, RG_ALBUM_PREFIX, albumMatchKey, albumNameKey, badgeOf, libAlbumId, libAlbumIdForFolder, releaseGroupCover,
   libTrackId,
@@ -381,7 +382,7 @@ function normalizeArtistName(value: string | null | undefined): string {
  * rather than the taste-filtered view, because a library album is exactly the
  * case where we own the music without having liked it on Spotify.
  */
-function artistIdForName(name: string | null | undefined): string | null {
+function artistIdForName(name: string | null | undefined, options: { exact?: boolean } = {}): string | null {
   const now = Date.now();
   if (now - artistIdCacheAt > ARTIST_ID_TTL_MS) {
     artistIdCache.clear();
@@ -399,7 +400,8 @@ function artistIdForName(name: string | null | undefined): string | null {
   if (!raw) return null;
   // Try the credit whole first - "Simon & Garfunkel" is one artist, not two -
   // then fall back to the lead name before a feature or a collaboration join.
-  const candidates = [raw, raw.split(/\s+(?:feat\.?|featuring|ft\.?|with|,|&|\/|\bx\b)\s+/i)[0] ?? ''];
+  // `exact` skips the fallback, for a caller that splits the credit itself.
+  const candidates = options.exact ? [raw] : [raw, raw.split(/\s+(?:feat\.?|featuring|ft\.?|with|,|&|\/|\bx\b)\s+/i)[0] ?? ''];
   for (const candidate of candidates) {
     const hit = artistIdCache.get(normalizeArtistName(candidate));
     if (hit) return hit;
@@ -1647,6 +1649,197 @@ function libraryOnlyAlbums(artistName: string, listed: { name: string; editions:
   });
 }
 
+/** One play as "recently played" reads it: when, which song, and what it was played as. */
+type RecentPlay = { played_at: string; track_id: string; kind: string | null; context_id: string | null };
+
+/** How far back each source is read. Enough for weeks of listening, cheap to sort. */
+const RECENT_SCAN = 3000;
+
+/**
+ * What a Spotify play was played as, in the app's own terms. Spotify names a
+ * context by URI (`spotify:album:<id>`); no context, or the Liked Songs
+ * collection, means the song was picked on its own.
+ */
+function spotifyPlayContext(type: string | null, uri: string | null, trackId: string): { kind: string; id: string } {
+  const id = String(uri ?? '').split(':').pop() ?? '';
+  if (id && (type === 'album' || type === 'playlist' || type === 'artist')) return { kind: type, id };
+  return { kind: 'track', id: trackId };
+}
+
+/**
+ * Up to `limit` distinct things of one kind, in the order they are offered.
+ *
+ * Each id is resolved as it arrives, so one that no longer resolves (a
+ * deleted playlist, an album a rescan renamed) never takes a place that an
+ * older, playable one could have had. `key` folds two ids for the same music,
+ * such as a Spotify album and the library's copy of it, into one entry.
+ */
+function recentShelf<T extends object>(limit: number, resolve: (id: string) => T | null, key?: (item: T) => string) {
+  const items = new Map<string, T & { played_at: string }>();
+  const dead = new Set<string>();
+  const keys = new Set<string>();
+  return {
+    items,
+    get full() { return items.size >= limit; },
+    add(id: string | null | undefined, playedAt: string): (T & { played_at: string }) | null {
+      if (!id || dead.has(id)) return null;
+      const known = items.get(id);
+      if (known || items.size >= limit) return known ?? null;
+      let found: T | null = null;
+      try { found = resolve(id); } catch (error) {
+        console.error(`recently played: ${id}:`, (error as Error).message);
+      }
+      const folded = found && key ? key(found) : '';
+      if (!found || (folded && keys.has(folded))) { dead.add(id); return null; }
+      if (folded) keys.add(folded);
+      const item = { ...found, played_at: playedAt };
+      items.set(id, item);
+      return item;
+    },
+  };
+}
+
+/**
+ * Recently played, by what you played: the albums you put on, the songs you
+ * picked one at a time, the playlists and stations you started, and every
+ * artist you heard. Newest first, each listed once.
+ *
+ * Spotify's plays count as well as this player's, as they do on Plays.
+ * A play from before contexts were recorded counts only towards its artists:
+ * whether it was a song or part of an album is not known.
+ */
+function buildRecentlyPlayed(limit: number) {
+  const plays: RecentPlay[] = [
+    ...appPlays.all<RecentPlay>(
+      `SELECT played_at, track_id, context_kind AS kind, context_id
+         FROM app_plays ORDER BY played_at DESC LIMIT ?`, RECENT_SCAN),
+    ...(query(`SELECT played_at, track_id, context_type, context_uri
+                 FROM plays ORDER BY played_at DESC LIMIT ?`, RECENT_SCAN) as
+      { played_at: string; track_id: string; context_type: string | null; context_uri: string | null }[])
+      .map((play) => {
+        const context = spotifyPlayContext(play.context_type, play.context_uri, play.track_id);
+        return { played_at: play.played_at, track_id: play.track_id, kind: context.kind, context_id: context.id };
+      }),
+  ].sort((a, b) => String(b.played_at).localeCompare(String(a.played_at)));
+
+  const tracks = new Map<string, TasteTrack | null>();
+  const trackOf = (id: string) => {
+    if (!tracks.has(id)) {
+      try { tracks.set(id, tasteTrack(id)); } catch { tracks.set(id, null); }
+    }
+    return tracks.get(id)!;
+  };
+
+  // A catalogue artist by exact name, then a library artist, which has a
+  // page only under the exact credit its albums carry.
+  const catalogueArtist = (name: string): string | null => artistIdForName(name, { exact: true });
+  let libraryArtists: Set<string> | null = null;
+  const libraryArtist = (name: string): string | null => {
+    libraryArtists ??= new Set(provenance.albums().map((album) => String(album.artists ?? '')));
+    return libraryArtists.has(name) ? `local-artist:${name}` : null;
+  };
+  // Everyone credited on a song. A Spotify track names its artists by id; a
+  // library file has only its credit string, which may join several names.
+  const creditsOf = new Map<string, string[]>();
+  const artistsOfTrack = (trackId: string): string[] => {
+    let ids = creditsOf.get(trackId);
+    if (ids) return ids;
+    ids = (query('SELECT artist_id FROM track_artists WHERE track_id = ? ORDER BY position', trackId) as { artist_id: string }[])
+      .map((row) => row.artist_id);
+    if (!ids.length) ids = creditArtistIds(trackOf(trackId)?.artists, catalogueArtist, libraryArtist);
+    creditsOf.set(trackId, ids);
+    return ids;
+  };
+
+  let playlistsById: Map<string, Record<string, unknown>> | null = null;
+  const shelves = {
+    songs: recentShelf(limit, (id) => {
+      const track = trackOf(id);
+      if (!track) return null;
+      return {
+        ...track,
+        album: albumDisplayName(track.album_id, track.album) || null,
+        ...(/^(localtrack|libtrack|setlist:)/.test(id) ? { local: 1 } : {}),
+      };
+    }, (track) => provenanceKey(track.artists ?? '', track.name)),
+    albums: recentShelf(limit, (id) => {
+      const found = api['/api/album']!(new URLSearchParams({ id })) as
+        { album: Record<string, unknown> | null; artists: { name: string }[] };
+      if (!found.album) return null;
+      return {
+        ...found.album,
+        id: String(found.album.id ?? id),
+        name: String(found.album.name ?? ''),
+        artists: found.artists.map((artist) => artist.name).filter(Boolean).join(', '),
+      };
+    }, (album) => albumMatchKey(album.artists, album.name)),
+    artists: recentShelf(limit, (id) => {
+      if (id.startsWith('local-artist:')) return { id, name: id.slice('local-artist:'.length), image_url: null };
+      return (query('SELECT id, name, image_url, genres FROM artists WHERE id = ?', id)[0] as Record<string, unknown> | undefined) ?? null;
+    }),
+    playlists: recentShelf(limit, (id) => {
+      playlistsById ??= new Map((api['/api/playlists']!(new URLSearchParams()) as Record<string, unknown>[])
+        .map((playlist) => [String(playlist.id), playlist]));
+      return playlistsById.get(id) ?? null;
+    }),
+    // A station's id is its path under /radio/: a kind, then the seed.
+    stations: recentShelf(limit, (id) => {
+      const slash = id.indexOf('/');
+      return slash > 0 && slash < id.length - 1 ? { id, kind: id.slice(0, slash), seed: id.slice(slash + 1) } : null;
+    }),
+  };
+
+  for (const play of plays) {
+    if (Object.values(shelves).every((shelf) => shelf.full)) break;
+    const at = play.played_at;
+    switch (play.kind) {
+      case 'track': shelves.songs.add(play.track_id, at); break;
+      case 'album': shelves.albums.add(play.context_id, at); break;
+      // The player went on to this record by itself. It still played, so it
+      // is listed, and marked so it does not pass for a choice.
+      case 'autoplay': {
+        const album = shelves.albums.add(play.context_id, at);
+        if (album && album.played_at === at) Object.assign(album, { autoplay: 1 });
+        break;
+      }
+      case 'playlist': shelves.playlists.add(play.context_id, at); break;
+      case 'station': shelves.stations.add(play.context_id, at); break;
+      // An artist's songs played as that artist: Home lists the artist too.
+      case 'artist': {
+        const artist = shelves.artists.add(play.context_id, at);
+        if (artist) Object.assign(artist, { chosen: 1 });
+        break;
+      }
+      default: break;
+    }
+    if (!shelves.artists.full) for (const id of artistsOfTrack(play.track_id)) shelves.artists.add(id, at);
+  }
+
+  return {
+    songs: [...shelves.songs.items.values()],
+    albums: [...shelves.albums.items.values()],
+    artists: [...shelves.artists.items.values()],
+    playlists: [...shelves.playlists.items.values()],
+    stations: [...shelves.stations.items.values()],
+  };
+}
+
+/**
+ * The answer is kept for a minute, per limit: Home, Albums, Artists and Liked
+ * songs all ask, and nothing they show changes between plays. A play made
+ * here clears it at once; Spotify's arrive from the exporter and wait out the
+ * minute.
+ */
+const RECENT_TTL_MS = 60_000;
+const recentCache = new Map<number, { at: number; value: ReturnType<typeof buildRecentlyPlayed> }>();
+function recentlyPlayed(limit: number) {
+  const cached = recentCache.get(limit);
+  if (cached && Date.now() - cached.at < RECENT_TTL_MS) return cached.value;
+  const value = buildRecentlyPlayed(limit);
+  recentCache.set(limit, { at: Date.now(), value });
+  return value;
+}
+
 const api: Record<string, (params: URLSearchParams) => unknown | Promise<unknown>> = {
   '/api/player/status': (params) => jellyfin.status(params.get('refresh') === '1'),
 
@@ -2694,6 +2887,13 @@ const api: Record<string, (params: URLSearchParams) => unknown | Promise<unknown
       .slice(0, 300);
   },
 
+  // Recently played, by what was played: albums, songs, artists, playlists
+  // and stations, each newest first. See recentlyPlayed.
+  '/api/recent': (params) => {
+    const limit = Math.min(Math.max(Math.round(Number(params.get('limit') ?? 24)) || 24, 1), 100);
+    return recentlyPlayed(limit);
+  },
+
   // Newest finished downloads, by what is actually on disk.
   // "The last 24 hours, or the newest 50, whichever is more." A quiet day
   // still fills the page, and a heavy one is never truncated at an arbitrary
@@ -3298,7 +3498,7 @@ async function route(req: Request, res: Reply): Promise<void> {
         return;
       }
       try {
-        const body = JSON.parse(text) as { id?: string; msPlayed?: number; completed?: boolean };
+        const body = JSON.parse(text) as { id?: string; msPlayed?: number; completed?: boolean; context?: unknown };
         const track = tasteTrack(String(body.id ?? ''));
         const ms = Number(body.msPlayed);
         // Server-enforced Spotify-style threshold: under 20s is a skim, not a play.
@@ -3306,7 +3506,10 @@ async function route(req: Request, res: Reply): Promise<void> {
           res.writeHead(422, { 'content-type': 'application/json' }).end(JSON.stringify({ recorded: false }));
           return;
         }
-        appPlays.record(track.id, ms, Boolean(body.completed));
+        // What the play was started from, which "recently played" lists.
+        // An older app sends none, and its plays count for the artist only.
+        appPlays.record(track.id, ms, Boolean(body.completed), parsePlayContext(body.context));
+        recentCache.clear();
         scrobble(track, ms);
         res.writeHead(204).end();
       } catch {

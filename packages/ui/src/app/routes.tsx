@@ -30,7 +30,7 @@ export const TABS = {
   shows: 'Shows',
   cds: 'CDs',
   upgrades: 'Requests',
-  plays: 'Plays',
+  plays: 'Recently played',
 } as const;
 
 export type TabId = keyof typeof TABS;
@@ -82,7 +82,7 @@ export const PAGE_COPY: Record<string, [string, string]> = {
   shows: ['Artists leaving the speakers', 'Shows'],
   cds: ['The discs on the shelf', 'CDs'],
   upgrades: ['Downloads, then lossless (FLAC) copies', 'Requests'],
-  plays: ['Recently played', 'Plays'],
+  plays: ['Albums, songs and artists, newest first', 'Recently played'],
 };
 
 /**

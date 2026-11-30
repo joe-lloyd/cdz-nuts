@@ -860,6 +860,30 @@ All read-only, and the existing fields did not change:
 `/api/plays` is the 300 newest plays of both sources, so a caller that wants
 only Spotify's plays filters on `source`.
 
+## Recently played
+
+Every play the player reports to `POST /api/player/played` can carry a
+`context`: what the play was started from, `{ "kind": …, "id": … }`.
+
+| `kind` | Meaning | `id` |
+|---|---|---|
+| `track` | A song picked on its own | the track id |
+| `album` | Play album, or the rest of an album after the clicked song | the album id |
+| `playlist` | A playlist played through | the playlist id |
+| `artist` | An artist page's liked songs | the artist id |
+| `station` | A radio station | its path under `/radio/`, such as `artist/Opeth` |
+| `autoplay` | A record the player went on to once the list ran out | the album id |
+
+It is stored in `app_plays.context_kind` and `context_id` (added on start-up
+to an older database). A play without one, from an older desktop app or from
+before this existed, counts towards its artist only.
+
+`GET /api/recent?limit=` (1 to 100, default 24) reads that back as five
+lists, each newest first and each item once: `albums` (an `autoplay` one has
+`autoplay: 1`), `songs`, `artists` (every artist heard, however it was
+played), `playlists` and `stations`. Spotify's plays count too, read through
+their context URI: `spotify:album:…` is an album, no context is a song.
+
 ## Concerts (Shows tab + ntfy alerts)
 
 Needs a free Ticketmaster Discovery API key: create one at

@@ -5,6 +5,7 @@ import { ago, releaseDay } from '../lib/format.ts';
 import { MonthChart, ProvBars, RhythmChart, StackChart, VIZ, VizLegend } from '../charts/charts.tsx';
 import { AlbumCell } from '../components/rows.tsx';
 import { Empty, Skeleton } from '../components/primitives.tsx';
+import { RecentlyPlayedRow } from '../components/Recent.tsx';
 import { Radio } from './Radio.tsx';
 import type { QualityTier, StackPoint } from '../api/types.ts';
 
@@ -61,6 +62,9 @@ export function Overview() {
 
   return (
     <>
+      {/* What you were listening to, then what is new: both are things to
+          play before anything to read. */}
+      <RecentlyPlayedRow />
       <RecentlyAdded />
 
       <section className="overview-hero">
