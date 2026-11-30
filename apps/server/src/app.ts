@@ -33,6 +33,7 @@ import {
   chooseContinuation, type ContinuationAlbum,
 } from './continuation.ts';
 import { APP_PLAYS_FILE, PlaysStore, parsePlayContext } from './plays.ts';
+import { creditArtistIds } from './credits.ts';
 import {
   LIB_ALBUM_PREFIX, PROVENANCE_FILE, ProvenanceStore, RG_ALBUM_PREFIX, albumMatchKey, albumNameKey, badgeOf, libAlbumId, libAlbumIdForFolder, releaseGroupCover,
   libTrackId,
@@ -381,7 +382,7 @@ function normalizeArtistName(value: string | null | undefined): string {
  * rather than the taste-filtered view, because a library album is exactly the
  * case where we own the music without having liked it on Spotify.
  */
-function artistIdForName(name: string | null | undefined): string | null {
+function artistIdForName(name: string | null | undefined, options: { exact?: boolean } = {}): string | null {
   const now = Date.now();
   if (now - artistIdCacheAt > ARTIST_ID_TTL_MS) {
     artistIdCache.clear();
@@ -399,7 +400,8 @@ function artistIdForName(name: string | null | undefined): string | null {
   if (!raw) return null;
   // Try the credit whole first - "Simon & Garfunkel" is one artist, not two -
   // then fall back to the lead name before a feature or a collaboration join.
-  const candidates = [raw, raw.split(/\s+(?:feat\.?|featuring|ft\.?|with|,|&|\/|\bx\b)\s+/i)[0] ?? ''];
+  // `exact` skips the fallback, for a caller that splits the credit itself.
+  const candidates = options.exact ? [raw] : [raw, raw.split(/\s+(?:feat\.?|featuring|ft\.?|with|,|&|\/|\bx\b)\s+/i)[0] ?? ''];
   for (const candidate of candidates) {
     const hit = artistIdCache.get(normalizeArtistName(candidate));
     if (hit) return hit;
@@ -1733,7 +1735,7 @@ function buildRecentlyPlayed(limit: number) {
   const artistIdOf = (name: string): string | null => {
     const credit = name.trim();
     if (!credit) return null;
-    const known = artistIdForName(credit);
+    const known = artistIdForName(credit, { exact: true });
     if (known) return known;
     libraryArtists ??= new Set(provenance.albums().map((album) => String(album.artists ?? '')));
     return libraryArtists.has(credit) ? `local-artist:${credit}` : null;
@@ -1746,11 +1748,7 @@ function buildRecentlyPlayed(limit: number) {
     if (ids) return ids;
     ids = (query('SELECT artist_id FROM track_artists WHERE track_id = ? ORDER BY position', trackId) as { artist_id: string }[])
       .map((row) => row.artist_id);
-    if (!ids.length) {
-      const credit = String(trackOf(trackId)?.artists ?? '');
-      const whole = artistIdOf(credit);
-      ids = whole ? [whole] : credit.split(/\s*,\s*/).map(artistIdOf).filter((id): id is string => Boolean(id));
-    }
+    if (!ids.length) ids = creditArtistIds(trackOf(trackId)?.artists, artistIdOf);
     creditsOf.set(trackId, ids);
     return ids;
   };
@@ -1794,7 +1792,7 @@ function buildRecentlyPlayed(limit: number) {
   };
 
   for (const play of plays) {
-    if (shelves.songs.full && shelves.albums.full && shelves.artists.full) break;
+    if (Object.values(shelves).every((shelf) => shelf.full)) break;
     const at = play.played_at;
     switch (play.kind) {
       case 'track': shelves.songs.add(play.track_id, at); break;

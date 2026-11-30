@@ -4271,3 +4271,13 @@ button.al-art.recent-play {
 .recent-artist .al-art .pic,
 .recent-artist .al-art .pic img,
 .recent-artist .al-art .ph { border-radius: 50%; }
+
+/* Recently played while it loads: the cards' shape, pulsing like the other skeletons. */
+.recent-placeholder:hover { transform: none; border-color: var(--line); background: var(--card); }
+.recent-placeholder .al-art,
+.recent-placeholder .al-body span { background: rgba(255, 255, 255, .06); animation: skeleton-pulse 1.2s ease-in-out infinite; }
+.recent-placeholder .al-body span { display: block; height: 10px; margin: 5px 0; border-radius: 5px; width: 70%; }
+.recent-placeholder .al-body span + span { width: 45%; opacity: .6; }
+@media (prefers-reduced-motion: reduce) {
+  .recent-placeholder .al-art, .recent-placeholder .al-body span { animation: none; }
+}

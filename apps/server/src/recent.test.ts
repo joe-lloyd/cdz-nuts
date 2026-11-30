@@ -129,7 +129,12 @@ test('HTTP: recently played lists albums, songs, artists, playlists and stations
     assert.deepEqual(first.playlists.map(({ id, name }) => ({ id, name })), [{ id: 'prog', name: 'Prog' }]);
     assert.deepEqual(first.stations.map(({ id, kind, seed }) => ({ id, kind, seed })), [{ id: 'artist/Opeth', kind: 'artist', seed: 'Opeth' }]);
 
-    assert.equal((await recent('?limit=1')).artists.length, 1);
+    const one = await recent('?limit=1');
+    assert.equal(one.artists.length, 1);
+    // Full song, album and artist lists do not cut the scan short of older
+    // playlists and stations.
+    assert.deepEqual(one.playlists.map(({ id }) => id), ['prog']);
+    assert.deepEqual(one.stations.map(({ id }) => id), ['artist/Opeth']);
     assert.equal((await recent('?limit=nonsense')).artists.length, 4);
 
     // The player reports what a play was started from, and it is listed.

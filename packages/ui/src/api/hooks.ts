@@ -76,7 +76,9 @@ export function useRecent(): UseQueryResult<Recent> {
       timer = setTimeout(() => void client.invalidateQueries({ queryKey: ['recent'] }), 1500);
     };
     window.addEventListener(PLAYED_EVENT, played);
-    return () => { clearTimeout(timer); window.removeEventListener(PLAYED_EVENT, played); };
+    // The timer is left to run: a list nobody shows is only marked stale, and
+    // the next page to show it fetches it fresh.
+    return () => { window.removeEventListener(PLAYED_EVENT, played); };
   }, [client]);
   return useQuery({
     queryKey: ['recent'], queryFn: () => get<Recent>('/api/recent?limit=48'),

@@ -62,11 +62,12 @@ export function usePlayFromScope(): (track: Track) => void {
     const list = scope?.tracks.length ? scope.tracks : [track];
     // The song you clicked is a song you chose; the rest of the list plays on
     // as what it is, so an album you then hear out is listed as the album.
-    const items = list.map((t) => (t.id === track.id
+    // By position, so a list holding the song twice marks only the one clicked.
+    const index = list.findIndex((t) => t.id === track.id);
+    const items = list.map((t, i) => (i === index
       ? toQueueItem(t, { kind: 'track', id: t.id })
       : toQueueItem(t, scope?.context)));
     player.setQueue(items, track.id, scope?.continueAfter ?? true);
-    const index = list.findIndex((t) => t.id === track.id);
     void player.playAt(Math.max(0, index));
   };
 }

@@ -211,14 +211,33 @@ function Head({ id, title, to }: { id: string; title: string; to: string }) {
 
 /** Home: the last few things played, albums and songs alike, one row. */
 export function RecentlyPlayedRow() {
-  const { data } = useRecent();
+  const { data, isPending } = useRecent();
   const entries = mixRecent(data).slice(0, 6);
+  // Held open while it loads, so the page does not jump when it arrives.
+  if (isPending) return <RecentRowPlaceholder />;
   if (!entries.length) return null;
   return (
     <section className="recent" aria-labelledby="recently-played-head">
       <Head id="recently-played-head" title="Recently played" to="/plays" />
       <div className="al-grid recent-row">
         {entries.map((entry) => <RecentCard key={entry.key} entry={entry} />)}
+      </div>
+    </section>
+  );
+}
+
+/** Six empty cards the size of the real ones. */
+function RecentRowPlaceholder() {
+  return (
+    <section className="recent" aria-busy="true" aria-label="Loading recently played">
+      <div className="section-head"><h2>Recently played</h2></div>
+      <div className="al-grid recent-row" aria-hidden="true">
+        {Array.from({ length: 6 }, (_, i) => (
+          <div className="al-card recent-placeholder" key={i}>
+            <span className="al-art" />
+            <div className="al-body"><span /><span /></div>
+          </div>
+        ))}
       </div>
     </section>
   );

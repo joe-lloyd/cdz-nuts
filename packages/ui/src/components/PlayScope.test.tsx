@@ -53,3 +53,12 @@ test('Play album plays every song as the album', () => {
   expect(queued().map((item) => item.context)).toEqual([album, album, album]);
   expect(player.playAt).toHaveBeenCalledWith(0);
 });
+
+test('a list holding the song twice marks only the copy that was clicked', () => {
+  const twice = [track('a'), track('b'), track('a')];
+  render(<MemoryRouter><PlayScope tracks={twice} context={album}>
+    <PlayControl track={twice[0]!} />
+  </PlayScope></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Play Song a' }));
+  expect(queued().map((item) => item.context)).toEqual([{ kind: 'track', id: 'a' }, album, album]);
+});
