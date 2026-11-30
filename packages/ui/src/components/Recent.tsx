@@ -230,12 +230,13 @@ export function RecentlyPlayedRow() {
 function RecentRowPlaceholder() {
   return (
     <section className="recent" aria-busy="true" aria-label="Loading recently played">
-      <div className="section-head"><h2>Recently played</h2></div>
+      <Head id="recently-played-loading" title="Recently played" to="/plays" />
       <div className="al-grid recent-row" aria-hidden="true">
         {Array.from({ length: 6 }, (_, i) => (
           <div className="al-card recent-placeholder" key={i}>
             <span className="al-art" />
-            <div className="al-body"><span /><span /></div>
+            {/* A title and two lines under it, as the real cards have. */}
+            <div className="al-body"><span /><span /><span /></div>
           </div>
         ))}
       </div>

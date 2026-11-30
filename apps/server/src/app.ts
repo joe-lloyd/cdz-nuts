@@ -1730,15 +1730,13 @@ function buildRecentlyPlayed(limit: number) {
     return tracks.get(id)!;
   };
 
-  // A library artist has a page only under the exact credit its albums carry.
+  // A catalogue artist by exact name, then a library artist, which has a
+  // page only under the exact credit its albums carry.
+  const catalogueArtist = (name: string): string | null => artistIdForName(name, { exact: true });
   let libraryArtists: Set<string> | null = null;
-  const artistIdOf = (name: string): string | null => {
-    const credit = name.trim();
-    if (!credit) return null;
-    const known = artistIdForName(credit, { exact: true });
-    if (known) return known;
+  const libraryArtist = (name: string): string | null => {
     libraryArtists ??= new Set(provenance.albums().map((album) => String(album.artists ?? '')));
-    return libraryArtists.has(credit) ? `local-artist:${credit}` : null;
+    return libraryArtists.has(name) ? `local-artist:${name}` : null;
   };
   // Everyone credited on a song. A Spotify track names its artists by id; a
   // library file has only its credit string, which may join several names.
@@ -1748,7 +1746,7 @@ function buildRecentlyPlayed(limit: number) {
     if (ids) return ids;
     ids = (query('SELECT artist_id FROM track_artists WHERE track_id = ? ORDER BY position', trackId) as { artist_id: string }[])
       .map((row) => row.artist_id);
-    if (!ids.length) ids = creditArtistIds(trackOf(trackId)?.artists, artistIdOf);
+    if (!ids.length) ids = creditArtistIds(trackOf(trackId)?.artists, catalogueArtist, libraryArtist);
     creditsOf.set(trackId, ids);
     return ids;
   };

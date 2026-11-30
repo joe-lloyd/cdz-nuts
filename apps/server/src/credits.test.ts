@@ -26,3 +26,13 @@ test('unknown names are left out, and each artist is named once', () => {
   assert.deepEqual(creditArtistIds('', exact), []);
   assert.deepEqual(creditArtistIds(null, exact), []);
 });
+
+test('the catalogue comes before a library page for the combined credit', () => {
+  const library = new Map([['opeth & steven wilson', 'local-artist:Opeth & Steven Wilson'], ['some band', 'local-artist:Some Band']]);
+  const local = (name: string) => library.get(name.toLowerCase()) ?? null;
+  assert.deepEqual(creditArtistIds('Opeth & Steven Wilson', exact, local), ['opeth', 'sw']);
+  // A combined name the catalogue knows stays one artist.
+  assert.deepEqual(creditArtistIds('Simon & Garfunkel', exact, local), ['sg']);
+  // Only the library knows it: its page is used.
+  assert.deepEqual(creditArtistIds('Some Band', exact, local), ['local-artist:Some Band']);
+});

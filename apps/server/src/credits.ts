@@ -10,16 +10,26 @@
 const JOINERS = /\s*,\s*|\s*\/\s*|\s+(?:&|feat\.?|featuring|ft\.?|with|x)\s+/i;
 
 /**
- * Every artist a credit names, in credit order, each once. `exact` looks one
- * name up as it is, with no guessing at a lead name: a guess here would turn
- * "Opeth & Steven Wilson" into Opeth alone.
+ * Every artist a credit names, in credit order, each once.
+ *
+ * Each lookup in `lookups` looks one name up as it is, with no guessing at a
+ * lead name: a guess would turn "Opeth & Steven Wilson" into Opeth alone. They
+ * are tried in order, whole credit then its parts, and the first that names
+ * anyone wins. So the catalogue's own Opeth and Steven Wilson come before a
+ * library page made for the combined credit.
  */
-export function creditArtistIds(credit: string | null | undefined, exact: (name: string) => string | null): string[] {
+export function creditArtistIds(
+  credit: string | null | undefined,
+  ...lookups: ((name: string) => string | null)[]
+): string[] {
   const whole = String(credit ?? '').trim();
   if (!whole) return [];
-  const hit = exact(whole);
-  if (hit) return [hit];
-  const ids = whole.split(JOINERS).map((part) => part.trim()).filter(Boolean)
-    .map(exact).filter((id): id is string => Boolean(id));
-  return [...new Set(ids)];
+  const parts = whole.split(JOINERS).map((part) => part.trim()).filter(Boolean);
+  for (const exact of lookups) {
+    const hit = exact(whole);
+    if (hit) return [hit];
+    const ids = parts.map(exact).filter((id): id is string => Boolean(id));
+    if (ids.length) return [...new Set(ids)];
+  }
+  return [];
 }

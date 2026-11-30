@@ -4276,8 +4276,12 @@ button.al-art.recent-play {
 .recent-placeholder:hover { transform: none; border-color: var(--line); background: var(--card); }
 .recent-placeholder .al-art,
 .recent-placeholder .al-body span { background: rgba(255, 255, 255, .06); animation: skeleton-pulse 1.2s ease-in-out infinite; }
-.recent-placeholder .al-body span { display: block; height: 10px; margin: 5px 0; border-radius: 5px; width: 70%; }
-.recent-placeholder .al-body span + span { width: 45%; opacity: .6; }
+.recent-placeholder .al-body span { display: block; height: 11px; margin: 4px 0 5px; border-radius: 5px; width: 70%; }
+.recent-placeholder .al-body span + span { width: 50%; height: 10px; opacity: .6; }
+.recent-placeholder .al-body span + span + span { width: 35%; }
 @media (prefers-reduced-motion: reduce) {
   .recent-placeholder .al-art, .recent-placeholder .al-body span { animation: none; }
 }
+/* The height a loaded card's title and two lines take, measured, so nothing moves when it lands. */
+.recent-placeholder .al-body { min-height: 64.6px; }
+@media (max-width: 760px) { .recent-placeholder .al-body { min-height: 62.5px; } }
