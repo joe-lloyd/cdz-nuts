@@ -67,3 +67,22 @@ test('accepts only the contexts the player sends', () => {
   assert.equal(parsePlayContext('album'), null);
   assert.equal(parsePlayContext(null), null);
 });
+
+test('records starts apart from plays, and keeps only the newest 5000', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'plays-'));
+  const store = new PlaysStore(path.join(dir, 'app-plays.db'));
+  try {
+    store.recordStart('song', { kind: 'album', id: 'album-1' });
+    assert.deepEqual(
+      store.all<Record<string, unknown>>('SELECT track_id, context_kind, context_id FROM app_starts').map((row) => ({ ...row })),
+      [{ track_id: 'song', context_kind: 'album', context_id: 'album-1' }],
+    );
+    assert.equal(store.all<{ n: number }>('SELECT COUNT(*) n FROM app_plays')[0]!.n, 0, 'a start is not a play');
+    for (let i = 0; i < 5010; i += 1) store.recordStart(`t${i}`, null);
+    assert.equal(store.all<{ n: number }>('SELECT COUNT(*) n FROM app_starts')[0]!.n, 5000);
+    assert.equal(store.all<{ track_id: string }>('SELECT track_id FROM app_starts ORDER BY id DESC LIMIT 1')[0]!.track_id, 't5009');
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

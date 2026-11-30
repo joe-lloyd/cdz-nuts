@@ -629,8 +629,11 @@ class PlayerEngine {
       this.adoptTrack(track);
       this.audio.src = result.streamUrl!;
       this.startPlayLog(track.id);
+      const startedAs = this.playLog?.context;
       await this.audio.play();
       if (this.playbackId !== playbackId) return;
+      // Only once it is really playing: a blocked autoplay is not a start.
+      this.reportStart(track.id, startedAs);
       if (this.pendingResume?.id === track.id && this.pendingResume.pos > 0) {
         this.audio.currentTime = this.pendingResume.pos;
       }
@@ -910,7 +913,10 @@ class PlayerEngine {
           if (incoming.currentTime === 0) retry();
         }, SWAP_START_MS);
         this.measureStart(incoming, playbackId);
-        this.audio.play().catch(retry);
+        const startedAs = this.playLog?.context;
+        this.audio.play().then(() => {
+          if (this.playbackId === playbackId) this.reportStart(track.id, startedAs);
+        }, retry);
         return;
       }
       await this.playAt(index);
@@ -1441,6 +1447,20 @@ class PlayerEngine {
     // play is flushed the cursor may already have moved on.
     const context = this.queue[this.queueIndex]?.context;
     this.playLog = { trackId, ms: 0, lastT: 0, context };
+  }
+
+  /**
+   * Tell the server a song has started, so recently played lists it now
+   * rather than once it has played long enough to count. Not a play: the
+   * listening stats still come from flushPlay alone.
+   */
+  private reportStart(trackId: string, context: PlayContext | undefined) {
+    fetch('/api/player/started', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: trackId, context }),
+    }).then((response) => {
+      if (response.ok) { try { window.dispatchEvent(new Event(PLAYED_EVENT)); } catch { /* no window */ } }
+    }, () => {});
   }
 
   private tickPlayLog() {

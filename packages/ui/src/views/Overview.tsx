@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom';
 
+import { ApiError } from '../api/client.ts';
+
 import { useLatest, useOverview, useProvenance, useReleases } from '../api/hooks.ts';
 import { ago, releaseDay } from '../lib/format.ts';
 import { MonthChart, ProvBars, RhythmChart, StackChart, VIZ, VizLegend } from '../charts/charts.tsx';
@@ -32,7 +34,12 @@ export function Overview() {
   const releases = useReleases();
 
   if (overview.isPending) return <Skeleton />;
-  if (overview.error) return <Empty>{overview.error.message} — is the database there yet?</Empty>;
+  if (overview.error) {
+    // 502 and 503 are the way home, not the database: the desktop shell says
+    // so itself while its tunnel comes up, and the page has already retried.
+    const unreachable = overview.error instanceof ApiError && [502, 503].includes(overview.error.status);
+    return <Empty>{overview.error.message}{unreachable ? '' : ' — is the database there yet?'}</Empty>;
+  }
   const o = overview.data!;
   const c = o.counts;
 
