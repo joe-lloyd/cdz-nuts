@@ -259,3 +259,19 @@ test('a play is reported with what it was played from, and announced', async () 
     Reflect.deleteProperty(navigator, 'sendBeacon');
   }
 });
+
+test('a song whose play is refused is not announced as started', async () => {
+  const startedBefore = vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/player/started').length;
+  const refused = new DOMException('play() needs a gesture', 'NotAllowedError');
+  const original = FakeAudio.prototype.play;
+  FakeAudio.prototype.play = function () { return Promise.reject(refused); };
+  try {
+    player.setQueue([{ id: 'refused-0', name: 'One', artists: 'Someone', durationMs: 210_000, context: { kind: 'album', id: 'a' } }], 'refused-0', false);
+    await player.playAt(0);
+    await vi.advanceTimersByTimeAsync(0);
+  } finally {
+    FakeAudio.prototype.play = original;
+  }
+  const startedAfter = vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/player/started').length;
+  expect(startedAfter).toBe(startedBefore);
+});
