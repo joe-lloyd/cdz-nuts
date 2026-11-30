@@ -62,8 +62,8 @@ export const usePlaylists = () => query<Playlist[]>(['playlists'], '/api/playlis
 export const useLikedTracks = () => query<Track[]>(['tracks', 'liked'], '/api/tracks');
 export const usePlays = () => query<Track[]>(['plays'], '/api/plays');
 /**
- * Recently played. Fresh for a short while only: it changes with every song,
- * and coming back to Home after an album should show that album.
+ * Recently played. Fresh for a short while only, and refreshed whenever the
+ * player reports a play, so coming back to Home after an album shows it.
  */
 export function useRecent(): UseQueryResult<Recent> {
   const client = useQueryClient();
@@ -80,7 +80,7 @@ export function useRecent(): UseQueryResult<Recent> {
   }, [client]);
   return useQuery({
     queryKey: ['recent'], queryFn: () => get<Recent>('/api/recent?limit=48'),
-    staleTime: 20_000, refetchOnMount: 'always',
+    staleTime: 20_000,
   });
 }
 export const useLatest = () => query<Album[]>(['latest'], '/api/latest');

@@ -19,14 +19,20 @@ type RecentAlbum = Recent['albums'][number];
 type RecentSong = Recent['songs'][number];
 type RecentPlaylist = Recent['playlists'][number];
 type RecentStation = Recent['stations'][number];
+type RecentArtist = Recent['artists'][number];
 
 export type RecentEntry =
   | { type: 'album'; at: string; key: string; album: RecentAlbum }
   | { type: 'song'; at: string; key: string; song: RecentSong }
   | { type: 'playlist'; at: string; key: string; playlist: RecentPlaylist }
-  | { type: 'station'; at: string; key: string; station: RecentStation };
+  | { type: 'station'; at: string; key: string; station: RecentStation }
+  | { type: 'artist'; at: string; key: string; artist: RecentArtist };
 
-/** Albums, songs, playlists and stations in one list, newest first. */
+/**
+ * Albums, songs, playlists and stations in one list, newest first, with the
+ * artists that were played as artists. An artist only heard on a song is in
+ * the Artists list, not here: the song or album already stands for it.
+ */
 export function mixRecent(recent: Recent | undefined): RecentEntry[] {
   if (!recent) return [];
   const entries: RecentEntry[] = [
@@ -34,6 +40,8 @@ export function mixRecent(recent: Recent | undefined): RecentEntry[] {
     ...recent.songs.map((song) => ({ type: 'song' as const, at: song.played_at, key: `song:${song.id}`, song })),
     ...recent.playlists.map((playlist) => ({ type: 'playlist' as const, at: playlist.played_at, key: `playlist:${playlist.id}`, playlist })),
     ...recent.stations.map((station) => ({ type: 'station' as const, at: station.played_at, key: `station:${station.id}`, station })),
+    ...recent.artists.filter((artist) => artist.chosen)
+      .map((artist) => ({ type: 'artist' as const, at: artist.played_at, key: `artist:${artist.id}`, artist })),
   ];
   return entries.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
@@ -53,6 +61,7 @@ export function RecentCard({ entry }: { entry: RecentEntry }) {
     case 'song': return <SongCard song={entry.song} />;
     case 'playlist': return <PlaylistCard playlist={entry.playlist} />;
     case 'station': return <StationCard station={entry.station} />;
+    case 'artist': return <ArtistCard artist={entry.artist} />;
   }
 }
 
@@ -134,6 +143,24 @@ function StationCard({ station }: { station: RecentStation }) {
       <div className="al-body">
         <b><Link to={href}>{label}</Link></b>
         <span className="sub">Radio station</span>
+      </div>
+    </div>
+  );
+}
+
+/** An artist among albums and songs: the same card, with the round picture. */
+function ArtistCard({ artist }: { artist: RecentArtist }) {
+  const href = `/artist/${encodeURIComponent(artist.id)}`;
+  return (
+    <div className="al-card recent-artist">
+      <Link className="al-art" to={href} tabIndex={-1} aria-hidden="true">
+        <Pic kind="artists" id={artist.id.startsWith('local-artist:') ? null : artist.id} cdn={artist.image_url} name={artist.name} />
+        {/* Outside the picture, which is round and would clip it. */}
+        {artist.played_at ? <span className="al-when">{ago(artist.played_at)}</span> : null}
+      </Link>
+      <div className="al-body">
+        <b><Link to={href}>{artist.name}</Link></b>
+        <span className="sub">Artist</span>
       </div>
     </div>
   );

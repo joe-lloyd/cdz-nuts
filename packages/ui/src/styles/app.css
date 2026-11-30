@@ -4265,3 +4265,9 @@ button.al-art.recent-play {
 .station-tile .station-wave i { width: 14%; opacity: .85; }
 
 .al-card .al-body .sub a { color: inherit; }
+
+/* An artist in the mixed row keeps the round picture it has everywhere else. */
+.recent-artist .al-art { background: transparent; }
+.recent-artist .al-art .pic,
+.recent-artist .al-art .pic img,
+.recent-artist .al-art .ph { border-radius: 50%; }

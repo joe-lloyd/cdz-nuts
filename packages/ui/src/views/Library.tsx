@@ -252,7 +252,7 @@ type RecentView = keyof typeof RECENT_VIEWS;
 export function Plays() {
   const [params, setParams] = useSearchParams();
   const asked = params.get('view');
-  const view: RecentView = asked && asked in RECENT_VIEWS ? asked as RecentView : 'all';
+  const view: RecentView = asked && Object.hasOwn(RECENT_VIEWS, asked) ? asked as RecentView : 'all';
   const choose = (next: RecentView) => setParams(next === 'all' ? {} : { view: next }, { replace: true });
   return (
     <>

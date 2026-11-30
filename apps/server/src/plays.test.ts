@@ -61,7 +61,7 @@ test('accepts only the contexts the player sends', () => {
   assert.deepEqual(parsePlayContext({ kind: 'album', id: ' a1 ' }), { kind: 'album', id: 'a1' });
   assert.deepEqual(parsePlayContext({ kind: 'station', id: 'artist/Opeth' }), { kind: 'station', id: 'artist/Opeth' });
   assert.equal(parsePlayContext({ kind: 'album', id: '' }), null);
-  assert.equal(parsePlayContext({ kind: 'album', id: 'x'.repeat(501) }), null);
+  assert.equal(parsePlayContext({ kind: 'album', id: 'x'.repeat(2001) }), null);
   assert.equal(parsePlayContext({ kind: 'nonsense', id: 'x' }), null);
   assert.equal(parsePlayContext({ kind: 'album', id: 7 }), null);
   assert.equal(parsePlayContext('album'), null);

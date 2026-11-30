@@ -7,13 +7,16 @@ test('Home mixes albums, songs, playlists and stations, newest first', () => {
   const recent: Recent = {
     albums: [{ id: 'al', name: 'Album', played_at: '2026-11-03T10:00:00.000Z' }],
     songs: [{ id: 'so', name: 'Song', played_at: '2026-11-04T10:00:00.000Z' }],
-    artists: [{ id: 'ar', name: 'Artist', played_at: '2026-11-05T10:00:00.000Z' }],
+    artists: [
+      { id: 'ar', name: 'Artist', played_at: '2026-11-05T10:00:00.000Z' },
+      { id: 'chosen', name: 'Chosen', played_at: '2026-11-02T12:00:00.000Z', chosen: 1 },
+    ],
     playlists: [{ id: 'pl', name: 'Playlist', played_at: '2026-11-01T10:00:00.000Z' }],
     stations: [{ id: 'artist/Opeth', kind: 'artist', seed: 'Opeth', played_at: '2026-11-02T10:00:00.000Z' }],
   };
-  // Artists have their own list: Home shows what you put on.
+  // Home shows what you put on: an artist only when played as the artist.
   expect(mixRecent(recent).map((entry) => entry.key)).toEqual([
-    'song:so', 'album:al', 'station:artist/Opeth', 'playlist:pl',
+    'song:so', 'album:al', 'artist:chosen', 'station:artist/Opeth', 'playlist:pl',
   ]);
   expect(mixRecent(undefined)).toEqual([]);
 });

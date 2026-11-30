@@ -26,7 +26,9 @@ export function parsePlayContext(raw: unknown): PlayContext | null {
   if (!raw || typeof raw !== 'object') return null;
   const { kind, id } = raw as { kind?: unknown; id?: unknown };
   if (typeof kind !== 'string' || !(PLAY_CONTEXT_KINDS as readonly string[]).includes(kind)) return null;
-  if (typeof id !== 'string' || !id.trim() || id.length > 500) return null;
+  // A song station's id carries its whole query (artist, title, recording),
+  // so the cap is generous; the request body itself is capped well above it.
+  if (typeof id !== 'string' || !id.trim() || id.length > 2000) return null;
   return { kind: kind as PlayContextKind, id: id.trim() };
 }
 

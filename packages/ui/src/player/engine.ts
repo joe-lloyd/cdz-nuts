@@ -1467,7 +1467,7 @@ class PlayerEngine {
     }
     fetch('/api/player/played', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true,
-    }).then(reported, () => {});
+    }).then((response) => { if (response.ok) reported(); }, () => {});
   }
 
   // --- lyrics -------------------------------------------------------------

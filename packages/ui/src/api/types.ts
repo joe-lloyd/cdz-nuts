@@ -129,7 +129,8 @@ export interface PlayContext { kind: PlayContextKind; id: string }
 export interface Recent {
   albums: Array<Album & { played_at: string; autoplay?: number | null }>;
   songs: Array<Track & { played_at: string }>;
-  artists: Array<Artist & { played_at: string }>;
+  /** `chosen`: played as the artist, from their page, rather than only heard. */
+  artists: Array<Artist & { played_at: string; chosen?: number | null }>;
   playlists: Array<Playlist & { played_at: string }>;
   /** `id` is the station's path under /radio/. */
   stations: Array<{ id: string; kind: string; seed: string; played_at: string }>;
