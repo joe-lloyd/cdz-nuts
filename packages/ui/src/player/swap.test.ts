@@ -245,6 +245,15 @@ test('a play is reported with what it was played from, and announced', async () 
       keepalive: true,
     });
     expect(heard).toHaveBeenCalled();
+    // Each song is announced as it starts, with what it was started from.
+    expect(fetch).toHaveBeenCalledWith('/api/player/started', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'ctx-0', context: album }),
+    });
+    expect(fetch).toHaveBeenCalledWith('/api/player/started', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'ctx-1', context: album }),
+    });
   } finally {
     window.removeEventListener('music:played', heard);
     Reflect.deleteProperty(navigator, 'sendBeacon');

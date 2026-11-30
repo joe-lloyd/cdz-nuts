@@ -157,6 +157,23 @@ test('HTTP: recently played lists albums, songs, artists, playlists and stations
     const last = await recent();
     assert.equal(last.artists[0]?.id, 'elp');
     assert.equal(last.songs[0]?.id, 't-trains', 'a play without a known context is not listed as a song');
+
+    // A song that has only just started is listed at once, as what it was
+    // started from, without counting as a play.
+    const started = await fetch(`${base}/api/player/started`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 't-lunar', context: { kind: 'album', id: 'moonmadness' } }),
+    });
+    assert.equal(started.status, 204, log());
+    const now = await recent();
+    assert.equal(now.albums[0]?.id, 'moonmadness');
+    assert.equal(now.albums[0]?.autoplay, undefined, 'started by choice this time');
+    assert.equal(now.artists[0]?.id, 'camel');
+    const unknown = await fetch(`${base}/api/player/started`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'no-such-track' }),
+    });
+    assert.equal(unknown.status, 422);
   } finally {
     await stop();
     rmSync(dir, { recursive: true, force: true });

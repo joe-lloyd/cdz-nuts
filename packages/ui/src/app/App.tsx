@@ -13,6 +13,7 @@ import { Upgrades } from '../views/Upgrades.tsx';
 import { Settings } from '../views/Settings.tsx';
 import { DownloadProgressProvider } from '../components/DownloadProgress.tsx';
 import { Notice } from '../components/primitives.tsx';
+import { ApiError } from '../api/client.ts';
 
 // Real paths, not hashes. That needs a catch-all on both consumers --
 // apps/server serves the document for any unknown non-API path, and the Tauri
@@ -25,11 +26,26 @@ const queryClient = new QueryClient({
       // the old `cache = {}` memo-forever behaviour with something that at
       // least expires, while keeping navigation instant.
       staleTime: 5 * 60_000,
-      retry: 1,
+      retry: retryWhileConnecting,
+      retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
       refetchOnWindowFocus: false,
     },
   },
 });
+
+/**
+ * Retry a request that failed because home is not reachable yet.
+ *
+ * The desktop shell answers 503 ("No route to home yet") while its tunnel is
+ * still coming up, and 502 while it cannot get through. One quick retry used
+ * to be all a page got, so a launch that raced the tunnel showed Home's error
+ * for the five minutes the result is kept. Those two keep trying for about a
+ * minute; anything else gets the one retry it always had.
+ */
+export function retryWhileConnecting(failures: number, error: unknown): boolean {
+  if (error instanceof ApiError && (error.status === 502 || error.status === 503)) return failures < 10;
+  return failures < 1;
+}
 
 // Old #hash URLs are bookmarked, sit in the phone app's WebView history, and
 // are linked from the dashboard. Migrate before the router mounts, so it only

@@ -1713,6 +1713,10 @@ function buildRecentlyPlayed(limit: number) {
     ...appPlays.all<RecentPlay>(
       `SELECT played_at, track_id, context_kind AS kind, context_id
          FROM app_plays ORDER BY played_at DESC LIMIT ?`, RECENT_SCAN),
+    // Songs as they start, so what was just put on is listed straight away.
+    ...appPlays.all<RecentPlay>(
+      `SELECT started_at AS played_at, track_id, context_kind AS kind, context_id
+         FROM app_starts ORDER BY started_at DESC LIMIT ?`, RECENT_SCAN),
     ...(query(`SELECT played_at, track_id, context_type, context_uri
                  FROM plays ORDER BY played_at DESC LIMIT ?`, RECENT_SCAN) as
       { played_at: string; track_id: string; context_type: string | null; context_uri: string | null }[])
@@ -3483,6 +3487,35 @@ async function route(req: Request, res: Reply): Promise<void> {
       await jellyfin.wake();
       res.writeHead(202, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify({ accepted: true }));
+      return;
+    }
+    // A song has started: recently played lists it now, rather than once it
+    // has played long enough to count as a play.
+    if (url.pathname === '/api/player/started') {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { allow: 'POST' }).end();
+        return;
+      }
+      let text: string;
+      try {
+        text = await readBody(req, 10_000);
+      } catch {
+        res.writeHead(413).end();
+        return;
+      }
+      try {
+        const body = JSON.parse(text) as { id?: string; context?: unknown };
+        const track = tasteTrack(String(body.id ?? ''));
+        if (!track) {
+          res.writeHead(422, { 'content-type': 'application/json' }).end(JSON.stringify({ recorded: false }));
+          return;
+        }
+        appPlays.recordStart(track.id, parsePlayContext(body.context));
+        recentCache.clear();
+        res.writeHead(204).end();
+      } catch {
+        res.writeHead(400).end();
+      }
       return;
     }
     if (url.pathname === '/api/player/played') {

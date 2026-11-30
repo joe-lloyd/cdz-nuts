@@ -65,6 +65,20 @@ export class PlaysStore {
         .map((column) => String(column.name)));
       if (!columns.has('context_kind')) this.db.exec('ALTER TABLE app_plays ADD COLUMN context_kind TEXT');
       if (!columns.has('context_id')) this.db.exec('ALTER TABLE app_plays ADD COLUMN context_id TEXT');
+      // A song the moment it starts, with what it was started from. Recently
+      // played reads these too, so an album shows as soon as it is put on,
+      // not when its first song has played through. They are not plays: the
+      // listening stats count only app_plays.
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS app_starts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          track_id TEXT NOT NULL,
+          started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          context_kind TEXT,
+          context_id TEXT
+        );
+        CREATE INDEX IF NOT EXISTS app_starts_time ON app_starts(started_at);
+      `);
     }
     return this.db;
   }
@@ -84,6 +98,14 @@ export class PlaysStore {
       .prepare('INSERT INTO app_plays (track_id, ms_played, completed, context_kind, context_id) VALUES (?, ?, ?, ?, ?)')
       .run(trackId, Math.max(0, Math.min(Math.round(msPlayed), MAX_MS)), completed ? 1 : 0,
         context?.kind ?? null, context?.id ?? null);
+  }
+
+  /** A song that has just started playing; see app_starts. Keeps the newest 5000. */
+  recordStart(trackId: string, context: PlayContext | null): void {
+    const db = this.handle();
+    db.prepare('INSERT INTO app_starts (track_id, context_kind, context_id) VALUES (?, ?, ?)')
+      .run(trackId, context?.kind ?? null, context?.id ?? null);
+    db.prepare('DELETE FROM app_starts WHERE id <= (SELECT MAX(id) FROM app_starts) - 5000').run();
   }
 
   all<T>(sql: string, ...args: (string | number)[]): T[] {

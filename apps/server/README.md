@@ -878,7 +878,13 @@ It is stored in `app_plays.context_kind` and `context_id` (added on start-up
 to an older database). A play without one, from an older desktop app or from
 before this existed, counts towards its artist only.
 
-`GET /api/recent?limit=` (1 to 100, default 24) reads that back as five
+The player also posts `POST /api/player/started` (`{ id, context }`) the moment
+each song starts, into `app_starts` (the newest 5000 are kept). Those are not
+plays and never reach the listening stats; they only let recently played list
+an album as soon as it is put on, rather than once its first song has played
+long enough to count.
+
+`GET /api/recent?limit=` (1 to 100, default 24) reads plays and starts back as five
 lists, each newest first and each item once: `albums` (an `autoplay` one has
 `autoplay: 1`), `songs`, `artists` (every artist heard, however it was
 played), `playlists` and `stations`. Spotify's plays count too, read through
