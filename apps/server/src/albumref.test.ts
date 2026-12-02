@@ -549,3 +549,9 @@ test('cannot want an album nobody has resolved', () => {
     f.close();
   }
 });
+
+test('an artist in another script is compared, not waved through', () => {
+  assert.equal(artistMatches('Кино', 'Metallica'), false);
+  assert.equal(artistMatches('坂本龍一', '坂本龍一'), true);
+  assert.equal(artistMatches('Кино', 'Кино & Виктор Цой'), true);
+});

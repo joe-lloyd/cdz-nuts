@@ -706,7 +706,9 @@ export class UpgradeStore {
       SELECT * FROM upgrade_queue
       WHERE release_group_mbid = ? OR artist = ? COLLATE NOCASE
     `).all(releaseGroupMbid, album.artist) as unknown[]).map(asJob);
+    // An empty key names nothing; left in, it would claim every keyless track.
     const byKey = new Map(jobs.map((job) => [provenanceKey(job.artist, job.title), job]));
+    byKey.delete('');
     for (const track of album.tracks) {
       const job = byKey.get(provenanceKey(album.artist, track.title));
       if (job) out.set(`${track.disc}:${track.position}`, job);

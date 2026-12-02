@@ -369,7 +369,7 @@ function normalizeArtistName(value: string | null | undefined): string {
     .replace(/\p{M}/gu, '')
     .toLowerCase()
     .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 }
 
@@ -1341,7 +1341,8 @@ function tasteTrack(id: string): TasteTrack | null {
     if (!entry) return null;
     const owned = provenance.byMatchKey(provenanceKey(entry.artists ?? '', entry.name), { durationMs: entry.duration_ms });
     if (owned) return { ...libAsTasteTrack(owned), id, name: entry.name };
-    const imported = upgrades.localTracks().find(track => provenanceKey(track.artists, track.name) === provenanceKey(entry.artists, entry.name));
+    const entryKey = provenanceKey(entry.artists, entry.name);
+    const imported = entryKey ? upgrades.localTracks().find(track => provenanceKey(track.artists, track.name) === entryKey) : undefined;
     if (imported) return { ...localAsTasteTrack(imported), id, name: entry.name };
     const known = query(`SELECT t.id FROM tracks t
       JOIN track_artists ta ON ta.track_id = t.id JOIN artists a ON a.id = ta.artist_id
@@ -3295,6 +3296,8 @@ async function route(req: Request, res: Reply): Promise<void> {
       if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }).end(); return; }
       if (!workerAuthorized(req)) { json(res, 401, { error: 'worker token required' }); return; }
       const key = provenanceKey(url.searchParams.get('artist') ?? '', url.searchParams.get('title') ?? '');
+      // An empty key names nothing; matched as-is it offered every keyless file.
+      if (!key) { json(res, 200, { files: [] }); return; }
       const scanned = provenance.byMatchKey(key);
       const files = upgrades.localTracks().filter(track => isLosslessCodec(track.codec) && provenanceKey(track.artists, track.name) === key)
         .map(track => ({ path: track.path }));

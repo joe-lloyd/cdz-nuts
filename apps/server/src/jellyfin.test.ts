@@ -18,6 +18,8 @@ const track: TasteTrack = {
 test('normalizes punctuation, accents, ampersands, and featured artists', () => {
   assert.equal(normalizeMusicText('Beyonc\u00e9 & JAY-Z (Live)'), 'beyonce and jay z live');
   assert.equal(normalizeMusicText('Local Signals feat. Guest'), 'local signals');
+  assert.equal(normalizeMusicText('日出東方 唯我不敗'), '日出東方 唯我不敗');
+  assert.equal(normalizeMusicText('Sigur Rós – Ágætis byrjun'), 'sigur ros agætis byrjun');
 });
 
 test('requires an exact normalized track title', () => {

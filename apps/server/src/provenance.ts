@@ -98,6 +98,14 @@ export function isTier(value: unknown): value is QualityTier {
 }
 
 /**
+ * Which rules produced the stored match_key column. Bump it whenever
+ * normalizeMusicText or provenanceKey changes what they return, and every
+ * deployed row is re-keyed once on the next open.
+ *   2: titles in any script, not only a-z0-9.
+ */
+export const MATCH_KEY_VERSION = '2';
+
+/**
  * Lookup key shared with the taste DB.
  *
  * Provenance is recorded per file path, but the Songs page renders Spotify
@@ -297,6 +305,8 @@ export class ProvenanceStore {
   private summaryCache: ProvenanceSummary | null = null;
   private libraryCache: readonly LibraryAlbum[] | null = null;
   private seenVersion: number | null = null;
+  private rekeyed = false;
+  private rekeyRetryAt = 0;
 
   constructor(dbFile?: string, now: () => number = Date.now) {
     this.dbFile = dbFile ?? PROVENANCE_FILE;
@@ -378,8 +388,43 @@ export class ProvenanceStore {
         } catch { /* the backfill is retried on the next open */ }
       }
     }
+    if (!this.rekeyed && this.now() >= this.rekeyRetryAt) this.rekey(this.db);
     return this.db;
   }
+
+  /**
+   * Recompute every stored match_key once after provenanceKey changes.
+   *
+   * The key is derived at scan time and stored, so a rule change would leave
+   * deployed rows keyed the old way and lookups computed the new way missing
+   * them until the scanner happened to resend each file. A version row makes
+   * this a single pass per change rather than a full table read on every open.
+   */
+  private rekey(db: Sql): void {
+    try {
+      db.exec('CREATE TABLE IF NOT EXISTS provenance_meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      const stored = db.prepare("SELECT value FROM provenance_meta WHERE name = 'match_key_version'").get() as { value: string } | undefined;
+      if (stored?.value !== MATCH_KEY_VERSION) {
+        db.transaction(() => {
+          const update = db.prepare('UPDATE track_provenance SET match_key = ? WHERE path = ?');
+          for (const row of db.prepare('SELECT path, artist, title, match_key FROM track_provenance').all() as
+            { path: string; artist: string; title: string; match_key: string }[]) {
+            const key = provenanceKey(row.artist, row.title);
+            if (key !== row.match_key) update.run(key, row.path);
+          }
+          db.prepare("INSERT OR REPLACE INTO provenance_meta (name, value) VALUES ('match_key_version', ?)").run(MATCH_KEY_VERSION);
+        });
+        this.forget();
+      }
+      this.rekeyed = true;
+    } catch (err) {
+      // A busy database (the scanner mid-write) is worth another go, but not
+      // a full table read on every request while it lasts.
+      this.rekeyRetryAt = this.now() + 60_000;
+      console.error(`provenance: re-keying match keys failed, retrying in a minute: ${(err as Error).message}`);
+    }
+  }
+
 
   /** Creates the tables now, so nothing queries a database that lacks them. */
   ready(): void {
@@ -390,6 +435,8 @@ export class ProvenanceStore {
     this.db?.close();
     this.db = null;
     this.seenVersion = null;
+    this.rekeyed = false;
+    this.rekeyRetryAt = 0;
     this.forget();
   }
 

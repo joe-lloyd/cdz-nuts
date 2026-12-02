@@ -76,13 +76,28 @@ type VirtualFolder = { ItemId?: string; CollectionType?: string; Locations?: str
 export const LOCAL_LIBRARY_PREFIX = process.env.LOCAL_LIBRARY_PREFIX ?? '/data/library/music';
 const JELLYFIN_LIBRARY_PREFIX = process.env.JELLYFIN_LIBRARY_PREFIX ?? '/eliot-media/music';
 
+// Letters, digits and marks of every script survive, not just a-z0-9: an
+// ASCII-only filter turned a title like "日出東方 唯我不敗" into '' and left
+// it matching nothing at all.
+//
+// Accents fold away on Latin letters only (é -> e), as before. On Cyrillic or
+// Greek the same combining marks tell words apart (й is not и), so they stay;
+// NFKD yields the same marks on both sides of a comparison.
+//
+// Apostrophe-shaped modifier letters (ʻ ʼ ʹ ʾ ʿ) are Unicode letters, but tags
+// and catalogues swap them freely with ', so they break words the way ' does.
+//
+// Changing what this returns changes stored keys: track_provenance.match_key
+// is re-keyed when MATCH_KEY_VERSION in provenance.ts is bumped. Keys cached in
+// upgrades' album_lookups are not; a changed key there costs one fresh lookup.
 export function normalizeMusicText(value: string | null | undefined): string {
   return String(value ?? '')
     .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1')
     .replace(/&/g, ' and ')
     .replace(/\b(feat|featuring|ft)\.?\s+.*$/i, '')
-    .replace(/[^a-z0-9]+/gi, ' ')
+    .replace(/[\u02b9-\u02bc\u02be\u02bf]/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim()
     .toLowerCase();
 }

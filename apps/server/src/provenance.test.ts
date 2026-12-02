@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -52,6 +53,22 @@ test('match keys ignore the credit noise that differs between tags and Spotify',
   );
   assert.equal(provenanceKey('', 'Barbecue'), '');
   assert.equal(provenanceKey('Igorrr', ''), '');
+});
+
+test('titles in other scripts get a key of their own instead of none', () => {
+  // An ASCII-only key made every one of these '' - matching nothing, so a
+  // downloaded file under a Chinese title never showed as playable.
+  const chinese = provenanceKey('Tzusing', '日出東方 唯我不敗');
+  assert.equal(chinese, 'tzusing|日出東方 唯我不敗');
+  assert.notEqual(chinese, provenanceKey('Tzusing', '東方不敗'));
+  assert.equal(provenanceKey('Кино', 'Группа крови'), 'кино|группа крови');
+  assert.equal(provenanceKey('Röyksopp', 'Eple'), provenanceKey('Royksopp', 'eple'));
+  assert.equal(provenanceKey('Røyksopp', 'Eple'), 'røyksopp|eple');
+  // Accents fold on Latin letters only: in Cyrillic they make a different word.
+  assert.notEqual(provenanceKey('Кино', 'Мой'), provenanceKey('Кино', 'Мои'));
+  // Apostrophe-shaped letters break words exactly as ' does.
+  assert.equal(provenanceKey('Artist', 'Hawaiʻi'), provenanceKey('Artist', "Hawai'i"));
+  assert.equal(provenanceKey('Artist', 'Donʼt Stop'), provenanceKey('Artist', "Don't Stop"));
 });
 
 const row = (over: Partial<ScanInput> = {}): ScanInput => ({
@@ -386,4 +403,28 @@ test('a singles folder page holds the tracks its card counts, not the ones ident
     // Only the singles shelf gives files away; an album folder keeps its own.
     assert.deepEqual(store.albumTracks(libAlbumId('/lib/A/Album/01.flac')).map((t) => t.title), ['kept']);
   });
+});
+
+test('rows keyed under older rules are re-keyed once when the store opens', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'prov-'));
+  const file = path.join(dir, 'provenance.db');
+  try {
+    const store = new ProvenanceStore(file);
+    store.upsert([row({ path: '/m/Tzusing/01.flac', artist: 'Tzusing', title: '日出東方 唯我不敗', album: '東方不敗' })]);
+    store.close();
+    // What a database written before the change holds: an empty key, no version.
+    const raw = new DatabaseSync(file);
+    raw.exec("UPDATE track_provenance SET match_key = ''; DELETE FROM provenance_meta");
+    raw.close();
+
+    const reopened = new ProvenanceStore(file);
+    try {
+      const found = reopened.byMatchKey(provenanceKey('Tzusing', '日出東方 唯我不敗'), { album: '東方不敗' });
+      assert.equal(found?.path, '/m/Tzusing/01.flac');
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
