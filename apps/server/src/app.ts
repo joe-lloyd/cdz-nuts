@@ -369,7 +369,7 @@ function normalizeArtistName(value: string | null | undefined): string {
     .replace(/\p{M}/gu, '')
     .toLowerCase()
     .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 }
 
@@ -1341,7 +1341,8 @@ function tasteTrack(id: string): TasteTrack | null {
     if (!entry) return null;
     const owned = provenance.byMatchKey(provenanceKey(entry.artists ?? '', entry.name), { durationMs: entry.duration_ms });
     if (owned) return { ...libAsTasteTrack(owned), id, name: entry.name };
-    const imported = upgrades.localTracks().find(track => provenanceKey(track.artists, track.name) === provenanceKey(entry.artists, entry.name));
+    const entryKey = provenanceKey(entry.artists, entry.name);
+    const imported = entryKey ? upgrades.localTracks().find(track => provenanceKey(track.artists, track.name) === entryKey) : undefined;
     if (imported) return { ...localAsTasteTrack(imported), id, name: entry.name };
     const known = query(`SELECT t.id FROM tracks t
       JOIN track_artists ta ON ta.track_id = t.id JOIN artists a ON a.id = ta.artist_id

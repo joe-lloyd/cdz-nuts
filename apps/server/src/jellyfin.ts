@@ -77,18 +77,26 @@ export const LOCAL_LIBRARY_PREFIX = process.env.LOCAL_LIBRARY_PREFIX ?? '/data/l
 const JELLYFIN_LIBRARY_PREFIX = process.env.JELLYFIN_LIBRARY_PREFIX ?? '/eliot-media/music';
 
 // Letters, digits and marks of every script survive, not just a-z0-9: an
-// ASCII-only filter turned a title like "\u65e5\u51fa\u6771\u65b9 \u552f\u6211\u4e0d\u6557" into '' and left
-// it matching nothing at all. Latin accents still fold away (\u00e9 -> e); other
-// scripts' marks stay, since NFKD produces the same ones on both sides.
+// ASCII-only filter turned a title like "日出東方 唯我不敗" into '' and left
+// it matching nothing at all.
 //
-// Changing what this returns changes stored keys (track_provenance.match_key);
-// bump MATCH_KEY_VERSION in provenance.ts so deployed rows are re-keyed.
+// Accents fold away on Latin letters only (é -> e), as before. On Cyrillic or
+// Greek the same combining marks tell words apart (й is not и), so they stay;
+// NFKD yields the same marks on both sides of a comparison.
+//
+// Apostrophe-shaped modifier letters (ʻ ʼ ʹ ʾ ʿ) are Unicode letters, but tags
+// and catalogues swap them freely with ', so they break words the way ' does.
+//
+// Changing what this returns changes stored keys: track_provenance.match_key
+// is re-keyed when MATCH_KEY_VERSION in provenance.ts is bumped. Keys cached in
+// upgrades' album_lookups are not; a changed key there costs one fresh lookup.
 export function normalizeMusicText(value: string | null | undefined): string {
   return String(value ?? '')
     .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1')
     .replace(/&/g, ' and ')
     .replace(/\b(feat|featuring|ft)\.?\s+.*$/i, '')
+    .replace(/[\u02b9-\u02bc\u02be\u02bf]/g, ' ')
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim()
     .toLowerCase();

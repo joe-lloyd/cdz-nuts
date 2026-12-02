@@ -64,6 +64,11 @@ test('titles in other scripts get a key of their own instead of none', () => {
   assert.equal(provenanceKey('Кино', 'Группа крови'), 'кино|группа крови');
   assert.equal(provenanceKey('Röyksopp', 'Eple'), provenanceKey('Royksopp', 'eple'));
   assert.equal(provenanceKey('Røyksopp', 'Eple'), 'røyksopp|eple');
+  // Accents fold on Latin letters only: in Cyrillic they make a different word.
+  assert.notEqual(provenanceKey('Кино', 'Мой'), provenanceKey('Кино', 'Мои'));
+  // Apostrophe-shaped letters break words exactly as ' does.
+  assert.equal(provenanceKey('Artist', 'Hawaiʻi'), provenanceKey('Artist', "Hawai'i"));
+  assert.equal(provenanceKey('Artist', 'Donʼt Stop'), provenanceKey('Artist', "Don't Stop"));
 });
 
 const row = (over: Partial<ScanInput> = {}): ScanInput => ({
