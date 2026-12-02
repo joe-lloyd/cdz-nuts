@@ -3295,6 +3295,8 @@ async function route(req: Request, res: Reply): Promise<void> {
       if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }).end(); return; }
       if (!workerAuthorized(req)) { json(res, 401, { error: 'worker token required' }); return; }
       const key = provenanceKey(url.searchParams.get('artist') ?? '', url.searchParams.get('title') ?? '');
+      // An empty key names nothing; matched as-is it offered every keyless file.
+      if (!key) { json(res, 200, { files: [] }); return; }
       const scanned = provenance.byMatchKey(key);
       const files = upgrades.localTracks().filter(track => isLosslessCodec(track.codec) && provenanceKey(track.artists, track.name) === key)
         .map(track => ({ path: track.path }));

@@ -110,6 +110,14 @@ export function isTier(value: unknown): value is QualityTier {
  * file is often tagged "A" alone, and the leading credit is the part both
  * agree on.
  */
+/**
+ * Which rules produced the stored match_key column. Bump it whenever
+ * normalizeMusicText or provenanceKey changes what they return, and every
+ * deployed row is re-keyed once on the next open.
+ *   2: titles in any script, not only a-z0-9.
+ */
+export const MATCH_KEY_VERSION = '2';
+
 export function provenanceKey(artist: string | null | undefined, title: string | null | undefined): string {
   const lead = String(artist ?? '').split(/,| & | feat\.? | ft\.? /i)[0] ?? '';
   const a = normalizeMusicText(lead);
@@ -377,8 +385,34 @@ export class ProvenanceStore {
           });
         } catch { /* the backfill is retried on the next open */ }
       }
+      this.rekey(this.db);
     }
     return this.db;
+  }
+
+  /**
+   * Recompute every stored match_key once after provenanceKey changes.
+   *
+   * The key is derived at scan time and stored, so a rule change would leave
+   * deployed rows keyed the old way and lookups computed the new way missing
+   * them until the scanner happened to resend each file. A version row makes
+   * this a single pass per change rather than a full table read on every open.
+   */
+  private rekey(db: Sql): void {
+    db.exec('CREATE TABLE IF NOT EXISTS provenance_meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    const stored = db.prepare("SELECT value FROM provenance_meta WHERE name = 'match_key_version'").get() as { value: string } | undefined;
+    if (stored?.value === MATCH_KEY_VERSION) return;
+    try {
+      db.transaction(() => {
+        const update = db.prepare('UPDATE track_provenance SET match_key = ? WHERE path = ?');
+        for (const row of db.prepare('SELECT path, artist, title, match_key FROM track_provenance').all() as
+          { path: string; artist: string; title: string; match_key: string }[]) {
+          const key = provenanceKey(row.artist, row.title);
+          if (key !== row.match_key) update.run(key, row.path);
+        }
+        db.prepare("INSERT OR REPLACE INTO provenance_meta (name, value) VALUES ('match_key_version', ?)").run(MATCH_KEY_VERSION);
+      });
+    } catch { /* retried on the next open; old keys still serve ASCII titles meanwhile */ }
   }
 
   /** Creates the tables now, so nothing queries a database that lacks them. */

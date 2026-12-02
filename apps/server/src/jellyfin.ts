@@ -76,13 +76,20 @@ type VirtualFolder = { ItemId?: string; CollectionType?: string; Locations?: str
 export const LOCAL_LIBRARY_PREFIX = process.env.LOCAL_LIBRARY_PREFIX ?? '/data/library/music';
 const JELLYFIN_LIBRARY_PREFIX = process.env.JELLYFIN_LIBRARY_PREFIX ?? '/eliot-media/music';
 
+// Letters, digits and marks of every script survive, not just a-z0-9: an
+// ASCII-only filter turned a title like "\u65e5\u51fa\u6771\u65b9 \u552f\u6211\u4e0d\u6557" into '' and left
+// it matching nothing at all. Latin accents still fold away (\u00e9 -> e); other
+// scripts' marks stay, since NFKD produces the same ones on both sides.
+//
+// Changing what this returns changes stored keys (track_provenance.match_key);
+// bump MATCH_KEY_VERSION in provenance.ts so deployed rows are re-keyed.
 export function normalizeMusicText(value: string | null | undefined): string {
   return String(value ?? '')
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/&/g, ' and ')
     .replace(/\b(feat|featuring|ft)\.?\s+.*$/i, '')
-    .replace(/[^a-z0-9]+/gi, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim()
     .toLowerCase();
 }

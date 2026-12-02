@@ -7,10 +7,15 @@ const track = (extra: Partial<LocalTrack>): LocalTrack => ({
   duration_ms: 180000, track_number: null, codec: 'opus', standalone: true, path: '/file.opus', added_at: '', ...extra,
 });
 
-test('empty normalized titles cannot match an arbitrary installed file', () => {
-  const index = indexInstalledTracks([track({ name: '日本語' }), track({ name: '中文' })]);
-  assert.equal(index.size, 0);
+test('titles in other scripts match only themselves, and empty titles match nothing', () => {
+  const index = indexInstalledTracks([
+    track({ id: 'ja', name: '日本語' }), track({ id: 'zh', name: '中文' }), track({ id: 'none', name: '???' }),
+  ]);
+  assert.equal(index.size, 2);
+  assert.equal(matchInstalledTrack(index, 'Artist', '日本語')?.id, 'ja');
+  assert.equal(matchInstalledTrack(index, 'Artist', '中文')?.id, 'zh');
   assert.equal(matchInstalledTrack(index, 'Artist', '別の曲'), undefined);
+  assert.equal(matchInstalledTrack(index, 'Artist', '!!!'), undefined);
   assert.equal(matchInstalledTrack(index, '', ''), undefined);
 });
 
