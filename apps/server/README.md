@@ -533,9 +533,12 @@ another attempt. Source downloads have their own three-attempt budget.
 
 A failure that says the worker was offline rather than that the song was not
 found (a DNS error, an unreachable network, slskd refusing connections or
-reporting Soulseek "Disconnected") is not charged as an attempt. It retries in
-about an hour, so a VPN outage on eliot pauses requests instead of exhausting
-them, and the queue drains by itself once the tunnel is back.
+reporting Soulseek "Disconnected") is not charged as an attempt, and the FLAC
+candidate it never reached is not marked as tried. It retries after an hour,
+doubling to once a day while the outage lasts, so a VPN outage on eliot pauses
+requests instead of exhausting them and the queue drains by itself once the
+tunnel is back. A Soulseek peer refusing a transfer is about the song and
+still counts.
 
 Worker mutation endpoints (`/api/upgrades/claim` and `/api/upgrades/complete`)
 require a shared random `UPGRADE_WORKER_TOKEN` of at least 16 characters. Queue

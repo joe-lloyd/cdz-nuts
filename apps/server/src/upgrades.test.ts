@@ -236,6 +236,7 @@ test('tells a worker outage apart from a song that could not be found', () => {
     assert.equal(isWorkerOutage(error), true, error);
   }
   for (const error of ['peer timed out', 'no FLAC result', 'the YouTube video has no chapters to split',
+    'transfer from peer-a failed: [Errno 111] Connection refused',
     'no untried FLAC result matched artist, title and duration (3 queries tried)', '', null]) {
     assert.equal(isWorkerOutage(error), false, String(error));
   }
@@ -248,8 +249,11 @@ test('a worker outage never exhausts a source request', () => {
       artist: 'Limp Bizkit', title: 'Hot Dog', album: 'Chocolate Starfish And The Hot Dog Flavored Water',
       sourceUrl: 'ytsearch5:Limp Bizkit Hot Dog', downloader: 'yt-dlp',
     });
-    // Far more outage sweeps than the three-attempt source budget.
-    for (let sweep = 0; sweep < 10; sweep += 1) {
+    // Far more outage sweeps than the three-attempt source budget. The wait
+    // starts at an hour, not the six-hour-and-up miss backoff, and settles at
+    // once a day for an outage that does not end.
+    const hours = [1, 2, 4, 8, 16, 24, 24, 24, 24, 24];
+    for (const [sweep, wait] of hours.entries()) {
       const working = f.store.claim('eliot')!;
       assert.equal(working.id, job.id, `sweep ${sweep} should pick the job up again`);
       const waiting = f.store.finish({
@@ -257,10 +261,10 @@ test('a worker outage never exhausts a source request', () => {
       });
       assert.equal(waiting.status, 'retry_wait');
       assert.equal(waiting.source_attempts, 0, 'an outage is not charged as an attempt');
-      assert.equal(waiting.next_attempt_at, new Date(Date.parse(waiting.updated_at) + 3_600_000).toISOString(),
-        'retried in about an hour, not after the six-hour-and-up backoff');
+      assert.equal(waiting.next_attempt_at, new Date(Date.parse(waiting.updated_at) + wait * 3_600_000).toISOString(),
+        `sweep ${sweep} waits ${wait}h`);
       assert.match(waiting.last_error!, /Temporary failure in name resolution/);
-      f.advance(3_600_000);
+      f.advance(wait * 3_600_000);
     }
 
     // Network back: the song downloads with its full budget still intact.
@@ -283,14 +287,20 @@ test('a Soulseek outage leaves the FLAC hunt budget untouched', () => {
     const job = f.store.create({ artist: 'A', title: 'B', currentPath: '/music/b.opus', maxAttempts: 2 });
     for (const error of [SOULSEEK_OUTAGE, SLSKD_DOWN, SOULSEEK_OUTAGE]) {
       const working = f.store.claim('eliot')!;
-      const waiting = f.store.finish({ id: job.id, claimToken: working.claim_token!, outcome: 'failed', error });
+      const waiting = f.store.finish({
+        id: job.id, claimToken: working.claim_token!, outcome: 'failed', error, candidate: 'peer-a\\b.flac',
+      });
       assert.equal(waiting.status, 'retry_wait');
       assert.equal(waiting.upgrade_attempts, 0);
-      f.advance(2 * 3_600_000);
+      f.advance(8 * 3_600_000);
     }
     // A real miss still counts, and still exhausts at the cap.
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const working = f.store.claim('eliot')!;
+      if (attempt === 1) {
+        assert.deepEqual(working.attemptedCandidates, [],
+          'a file the outage stopped us fetching is still worth trying');
+      }
       const after = f.store.finish({
         id: job.id, claimToken: working.claim_token!, outcome: 'failed', error: 'no FLAC result',
       });
