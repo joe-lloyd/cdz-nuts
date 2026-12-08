@@ -111,6 +111,33 @@ export interface FinishBatch {
 const LOSSLESS = new Set(['flac', 'alac', 'ape', 'wavpack', 'wv']);
 const TERMINAL = new Set<UpgradeStatus>(['upgraded', 'already_lossless', 'exhausted', 'cancelled']);
 const SOURCE_MAX_ATTEMPTS = 3;
+const OUTAGE_RETRY_SECONDS = 3_600;
+
+// Failures that say the worker could not reach anything, rather than that this
+// song could not be found. The worker runs inside a VPN tunnel: when the tunnel
+// drops, every job fails with the same DNS error or a Soulseek "Disconnected",
+// whatever it is. Matched on the text the worker already sends, so the worker
+// does not need a new release to benefit.
+const OUTAGE_PATTERNS = [
+  /temporary failure in name resolution/i,
+  /name or service not known/i,
+  /failed to resolve '/i,
+  /getaddrinfo/i,
+  /network is unreachable/i,
+  /no route to host/i,
+  /connection refused/i,
+  /must be connected and logged in/i,
+];
+
+/**
+ * True when a failure is the worker's network or Soulseek client being down,
+ * not a verdict on the song. A peer that timed out, a search with no match or
+ * a video without chapters are about the song and still count.
+ */
+export function isWorkerOutage(error: string | null | undefined): boolean {
+  if (!error) return false;
+  return OUTAGE_PATTERNS.some((pattern) => pattern.test(error));
+}
 
 function nowIso(now: () => number): string {
   return new Date(now()).toISOString();
@@ -975,6 +1002,7 @@ export class UpgradeStore {
 
       let status: UpgradeStatus;
       let refundAttempt = false;
+      let attemptOutcome: string = input.outcome;
       let phase = job.phase;
       let nextAttempt: string | null = null;
       let error = input.error?.trim().slice(0, 2_000) || null;
@@ -1009,6 +1037,17 @@ export class UpgradeStore {
         // never actually tried.
         status = 'cancelled';
         refundAttempt = true;
+      } else if (isWorkerOutage(error)) {
+        // The worker was offline, so the song was never really tried. Charging
+        // the attempt let a VPN outage exhaust a whole album request (three
+        // source attempts) within a day. Refund it and look again in about an
+        // hour, without the exponential backoff, so the queue drains on its own
+        // once the network is back.
+        status = 'retry_wait';
+        refundAttempt = true;
+        attemptOutcome = 'outage';
+        const jittered = Math.round(OUTAGE_RETRY_SECONDS * (0.75 + this.random() * 0.5));
+        nextAttempt = new Date(this.now() + jittered * 1000).toISOString();
       } else {
         if (!error) error = 'worker reported an unspecified failure';
         const attempts = job.phase === 'source' ? job.source_attempts : job.upgrade_attempts;
@@ -1052,7 +1091,7 @@ export class UpgradeStore {
         UPDATE upgrade_attempts
         SET finished_at = ?, outcome = ?, error = ?, candidate = ?
         WHERE id = (SELECT id FROM upgrade_attempts WHERE queue_id = ? AND finished_at IS NULL ORDER BY id DESC LIMIT 1)
-      `).run(at, input.outcome, error, input.candidate?.trim() || null, job.id);
+      `).run(at, attemptOutcome, error, input.candidate?.trim() || null, job.id);
       return this.get(job.id)!;
     });
   }

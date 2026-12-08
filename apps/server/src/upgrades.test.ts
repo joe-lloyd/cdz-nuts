@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { UpgradeStore, isLosslessCodec, localAlbumId, validWorkerToken } from './upgrades.ts';
+import { UpgradeStore, isLosslessCodec, isWorkerOutage, localAlbumId, validWorkerToken } from './upgrades.ts';
 
 function fixture() {
   const dir = mkdtempSync(path.join(tmpdir(), 'upgrades-'));
@@ -216,6 +216,88 @@ test('jittered failures become due later and exhaust at the configured cap', () 
     const retried = f.store.retry(job.id);
     assert.equal(retried.status, 'queued');
     assert.equal(retried.max_attempts, 3);
+  } finally {
+    f.close();
+  }
+});
+
+// Real errors from 2026-12-07/08, when eliot's VPN tunnel dropped: the whole
+// Chocolate Starfish album request went exhausted without one song tried.
+const DNS_OUTAGE = 'yt-dlp failed (1): ERROR: query "Limp Bizkit Hot Dog" page 1: Unable to download API page: '
+  + "HTTPSConnection(host='www.youtube.com', port=443): Failed to resolve 'www.youtube.com' "
+  + '([Errno -3] Temporary failure in name resolution)';
+const SOULSEEK_OUTAGE = 'POST /api/v0/searches returned 409: "The server connection must be connected '
+  + 'and logged in to perform a search (currently: Disconnected)"';
+const SLSKD_DOWN = 'POST /api/v0/searches failed: <urlopen error [Errno 111] Connection refused>';
+
+test('tells a worker outage apart from a song that could not be found', () => {
+  for (const error of [DNS_OUTAGE, SOULSEEK_OUTAGE, SLSKD_DOWN,
+    '[Errno -2] Name or service not known', '[Errno 101] Network is unreachable']) {
+    assert.equal(isWorkerOutage(error), true, error);
+  }
+  for (const error of ['peer timed out', 'no FLAC result', 'the YouTube video has no chapters to split',
+    'no untried FLAC result matched artist, title and duration (3 queries tried)', '', null]) {
+    assert.equal(isWorkerOutage(error), false, String(error));
+  }
+});
+
+test('a worker outage never exhausts a source request', () => {
+  const f = fixture();
+  try {
+    const job = f.store.create({
+      artist: 'Limp Bizkit', title: 'Hot Dog', album: 'Chocolate Starfish And The Hot Dog Flavored Water',
+      sourceUrl: 'ytsearch5:Limp Bizkit Hot Dog', downloader: 'yt-dlp',
+    });
+    // Far more outage sweeps than the three-attempt source budget.
+    for (let sweep = 0; sweep < 10; sweep += 1) {
+      const working = f.store.claim('eliot')!;
+      assert.equal(working.id, job.id, `sweep ${sweep} should pick the job up again`);
+      const waiting = f.store.finish({
+        id: job.id, claimToken: working.claim_token!, outcome: 'failed', error: DNS_OUTAGE,
+      });
+      assert.equal(waiting.status, 'retry_wait');
+      assert.equal(waiting.source_attempts, 0, 'an outage is not charged as an attempt');
+      assert.equal(waiting.next_attempt_at, new Date(Date.parse(waiting.updated_at) + 3_600_000).toISOString(),
+        'retried in about an hour, not after the six-hour-and-up backoff');
+      assert.match(waiting.last_error!, /Temporary failure in name resolution/);
+      f.advance(3_600_000);
+    }
+
+    // Network back: the song downloads with its full budget still intact.
+    const working = f.store.claim('eliot')!;
+    const sourced = f.store.finish({
+      id: job.id, claimToken: working.claim_token!, outcome: 'source_ready',
+      currentPath: '/music/_YouTube/Limp Bizkit/Hot Dog.opus', currentCodec: 'opus',
+    });
+    assert.equal(sourced.phase, 'upgrade');
+    assert.equal(sourced.status, 'queued');
+    assert.equal(sourced.source_attempts, 1);
+  } finally {
+    f.close();
+  }
+});
+
+test('a Soulseek outage leaves the FLAC hunt budget untouched', () => {
+  const f = fixture();
+  try {
+    const job = f.store.create({ artist: 'A', title: 'B', currentPath: '/music/b.opus', maxAttempts: 2 });
+    for (const error of [SOULSEEK_OUTAGE, SLSKD_DOWN, SOULSEEK_OUTAGE]) {
+      const working = f.store.claim('eliot')!;
+      const waiting = f.store.finish({ id: job.id, claimToken: working.claim_token!, outcome: 'failed', error });
+      assert.equal(waiting.status, 'retry_wait');
+      assert.equal(waiting.upgrade_attempts, 0);
+      f.advance(2 * 3_600_000);
+    }
+    // A real miss still counts, and still exhausts at the cap.
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const working = f.store.claim('eliot')!;
+      const after = f.store.finish({
+        id: job.id, claimToken: working.claim_token!, outcome: 'failed', error: 'no FLAC result',
+      });
+      assert.equal(after.upgrade_attempts, attempt);
+      assert.equal(after.status, attempt === 2 ? 'exhausted' : 'retry_wait');
+      f.advance(7 * 86_400_000);
+    }
   } finally {
     f.close();
   }
