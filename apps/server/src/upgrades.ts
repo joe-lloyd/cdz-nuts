@@ -111,6 +111,36 @@ export interface FinishBatch {
 const LOSSLESS = new Set(['flac', 'alac', 'ape', 'wavpack', 'wv']);
 const TERMINAL = new Set<UpgradeStatus>(['upgraded', 'already_lossless', 'exhausted', 'cancelled']);
 const SOURCE_MAX_ATTEMPTS = 3;
+const OUTAGE_RETRY_SECONDS = 3_600;
+const OUTAGE_MAX_RETRY_SECONDS = 86_400;
+
+// Failures that say the worker could not reach anything, rather than that this
+// song could not be found. The worker runs inside a VPN tunnel: when the tunnel
+// drops, every job fails with the same DNS error or a Soulseek "Disconnected",
+// whatever it is. Matched on the text the worker already sends, so the worker
+// does not need a new release to benefit.
+const OUTAGE_PATTERNS = [
+  /temporary failure in name resolution/i,
+  /name or service not known/i,
+  /failed to resolve '/i,
+  /getaddrinfo/i,
+  /network is unreachable/i,
+  /no route to host/i,
+  // Only the worker's own slskd API refusing, never a Soulseek peer refusing
+  // a transfer: that is about the song and must keep counting.
+  /\/api\/v0\/\S+ failed: .*connection refused/i,
+  /must be connected and logged in/i,
+];
+
+/**
+ * True when a failure is the worker's network or Soulseek client being down,
+ * not a verdict on the song. A peer that timed out, a search with no match or
+ * a video without chapters are about the song and still count.
+ */
+export function isWorkerOutage(error: string | null | undefined): boolean {
+  if (!error) return false;
+  return OUTAGE_PATTERNS.some((pattern) => pattern.test(error));
+}
 
 function nowIso(now: () => number): string {
   return new Date(now()).toISOString();
@@ -965,6 +995,17 @@ export class UpgradeStore {
     return { ...claimed, attemptedCandidates };
   }
 
+  // Outages in a row for this job's phase, not counting the open attempt.
+  private outageStreak(id: number, phase: UpgradePhase): number {
+    const rows = this.db.prepare(`
+      SELECT outcome FROM upgrade_attempts
+      WHERE queue_id = ? AND phase = ? AND finished_at IS NOT NULL
+      ORDER BY id DESC LIMIT 8
+    `).all(id, phase) as { outcome: string | null }[];
+    const firstOther = rows.findIndex((row) => row.outcome !== 'outage');
+    return firstOther === -1 ? rows.length : firstOther;
+  }
+
   finish(input: FinishUpgrade): UpgradeJob {
     const at = nowIso(this.now);
     return this.db.transaction(() => {
@@ -975,6 +1016,10 @@ export class UpgradeStore {
 
       let status: UpgradeStatus;
       let refundAttempt = false;
+      let attemptOutcome: string = input.outcome;
+      // An outage never reached a candidate, so it must not join the list of
+      // files claim() tells the worker it has already tried.
+      let candidate = input.candidate?.trim() || null;
       let phase = job.phase;
       let nextAttempt: string | null = null;
       let error = input.error?.trim().slice(0, 2_000) || null;
@@ -1009,6 +1054,21 @@ export class UpgradeStore {
         // never actually tried.
         status = 'cancelled';
         refundAttempt = true;
+      } else if (isWorkerOutage(error)) {
+        // The worker was offline, so the song was never really tried. Charging
+        // the attempt let a VPN outage exhaust a whole album request (three
+        // source attempts) within a day. Refund it and look again soon, so the
+        // queue drains on its own once the network is back. An outage never
+        // exhausts a job, but one that persists (a wrong slskd password looks
+        // the same) backs off from an hour to once a day.
+        status = 'retry_wait';
+        refundAttempt = true;
+        attemptOutcome = 'outage';
+        candidate = null;
+        const streak = this.outageStreak(job.id, job.phase);
+        const baseSeconds = Math.min(OUTAGE_MAX_RETRY_SECONDS, OUTAGE_RETRY_SECONDS * (2 ** streak));
+        const jittered = Math.round(baseSeconds * (0.75 + this.random() * 0.5));
+        nextAttempt = new Date(this.now() + jittered * 1000).toISOString();
       } else {
         if (!error) error = 'worker reported an unspecified failure';
         const attempts = job.phase === 'source' ? job.source_attempts : job.upgrade_attempts;
@@ -1052,7 +1112,7 @@ export class UpgradeStore {
         UPDATE upgrade_attempts
         SET finished_at = ?, outcome = ?, error = ?, candidate = ?
         WHERE id = (SELECT id FROM upgrade_attempts WHERE queue_id = ? AND finished_at IS NULL ORDER BY id DESC LIMIT 1)
-      `).run(at, input.outcome, error, input.candidate?.trim() || null, job.id);
+      `).run(at, attemptOutcome, error, candidate, job.id);
       return this.get(job.id)!;
     });
   }
