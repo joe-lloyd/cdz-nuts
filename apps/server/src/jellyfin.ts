@@ -69,6 +69,12 @@ export interface PlayerStatus {
 }
 
 const INDEX_TTL_MS = 5 * 60 * 1000;
+// A player drops its request after 15 seconds, so answer it before that.
+const WAKE_PATIENCE_MS = 12_000;
+const WAKE_WATCH_MS = 60_000;
+const WAKE_LOOK_MS = 1_000;
+
+const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 type VirtualFolder = { ItemId?: string; CollectionType?: string; Locations?: string[] };
 // The upgrade worker writes paths as it sees them (/data/library/music/...);
@@ -204,6 +210,7 @@ export class JellyfinBridge {
   // undefined = not looked up yet, null = this server has no music library.
   private musicLibrary: string | null | undefined = undefined;
   private refreshPromise: Promise<void> | null = null;
+  private wakePromise: Promise<boolean> | null = null;
 
   private token(): string {
     if (this.inlineKey) return this.inlineKey.trim();
@@ -647,6 +654,33 @@ export class JellyfinBridge {
     this.indexInvalidationVersion++;
     this.stale = true;
     return true;
+  }
+
+  /**
+   * Whether there is an archive to play from. The machine that holds it sleeps
+   * when nobody needs it, so asking for music wakes it, and this waits as long
+   * as a player keeps its request open. The watch goes on after that, and every
+   * caller in the meantime shares it, so one sleep costs one wake.
+   */
+  async ready(patienceMs = WAKE_PATIENCE_MS): Promise<boolean> {
+    if (await this.sourceOnline() !== false) return true;
+    if (!this.wakeUrl) return false;
+    this.wakePromise ??= this.wakeAndWatch().finally(() => { this.wakePromise = null; });
+    return Promise.race([this.wakePromise, pause(patienceMs).then(() => false)]);
+  }
+
+  private async wakeAndWatch(): Promise<boolean> {
+    try {
+      await this.wake();
+    } catch (err) {
+      console.error('Waking the archive:', (err as Error).message);
+      return false;
+    }
+    for (const until = Date.now() + WAKE_WATCH_MS; Date.now() < until;) {
+      await pause(WAKE_LOOK_MS);
+      if (await this.sourceOnline()) return true;
+    }
+    return false;
   }
 
   async wake(): Promise<void> {

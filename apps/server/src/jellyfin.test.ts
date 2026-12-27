@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import { JellyfinBridge, deriveFromFilename, normalizeMusicText, scoreJellyfinMatch, type TasteTrack } from './jellyfin.ts';
+import { nodeRuntime } from './runtime-node.ts';
+import { provideRuntime } from './runtime.ts';
+
+provideRuntime(await nodeRuntime());
 
 const track: TasteTrack = {
   id: 'spotify-track',
@@ -599,4 +603,61 @@ test('download discovery rejects sibling roots and normalized escapes before lib
       assert.deepEqual(scans, [], file);
     });
   }
+});
+
+/** An archive that sleeps until something asks its wake service, and answers `after` ms later. */
+async function withSleepingArchive(
+  after: number | null,
+  body: (bridge: JellyfinBridge, archive: { wakes: () => number; getUp: () => Promise<void> }) => Promise<void>,
+) {
+  const archive = http.createServer();
+  await new Promise<void>((resolve) => archive.listen(0, '127.0.0.1', resolve));
+  const { port } = archive.address() as { port: number };
+  await new Promise((resolve) => archive.close(resolve));
+  const getUp = () => new Promise<void>((resolve) => archive.listen(port, '127.0.0.1', resolve));
+  let wakes = 0;
+  const service = http.createServer((_req, res) => {
+    wakes += 1;
+    if (after !== null) setTimeout(() => void getUp(), after);
+    res.end('{}');
+  });
+  await new Promise<void>((resolve) => service.listen(0, '127.0.0.1', resolve));
+  process.env.MUSIC_SOURCE_HOST = '127.0.0.1';
+  process.env.MUSIC_SOURCE_PORT = String(port);
+  process.env.ELIOT_WAKE_URL = `http://127.0.0.1:${(service.address() as { port: number }).port}/wake`;
+  try {
+    await body(new JellyfinBridge(), { wakes: () => wakes, getUp });
+  } finally {
+    for (const name of ['MUSIC_SOURCE_HOST', 'MUSIC_SOURCE_PORT', 'ELIOT_WAKE_URL']) delete process.env[name];
+    for (const server of [archive, service]) await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test('asking for music wakes a sleeping archive once, and waits until it is up', { timeout: 10_000 }, async () => {
+  await withSleepingArchive(100, async (bridge, archive) => {
+    assert.equal(await bridge.sourceOnline(), false);
+    assert.deepEqual(await Promise.all([bridge.ready(), bridge.ready()]), [true, true]);
+    assert.equal(archive.wakes(), 1);
+    assert.equal(await bridge.ready(), true);
+    assert.equal(archive.wakes(), 1);
+  });
+});
+
+test('a slow wake answers the listener in time, and the next press finds the archive up', { timeout: 10_000 }, async () => {
+  await withSleepingArchive(null, async (bridge, archive) => {
+    assert.equal(await bridge.ready(50), false);
+    assert.equal(await bridge.ready(50), false);
+    assert.equal(archive.wakes(), 1);
+    const press = bridge.ready();
+    await archive.getUp();
+    assert.equal(await press, true);
+  });
+});
+
+test('without a wake service a sleeping archive is offline at once', { timeout: 10_000 }, async () => {
+  await withSleepingArchive(null, async (_bridge, archive) => {
+    delete process.env.ELIOT_WAKE_URL;
+    assert.equal(await new JellyfinBridge().ready(), false);
+    assert.equal(archive.wakes(), 0);
+  });
 });
