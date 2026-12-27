@@ -58,6 +58,8 @@ function durationOf(item: JellyfinAudioItem): number | null {
   return item.RunTimeTicks ? Math.round(item.RunTimeTicks / 10_000) : null;
 }
 
+export type Archive = 'awake' | 'waking' | 'asleep';
+
 export interface PlayerStatus {
   configured: boolean;
   state: 'unconfigured' | 'ready' | 'archive-offline' | 'jellyfin-offline';
@@ -69,6 +71,12 @@ export interface PlayerStatus {
 }
 
 const INDEX_TTL_MS = 5 * 60 * 1000;
+// A player drops its request after 15 seconds, so answer it well before that.
+const WAKE_PATIENCE_MS = 13_000;
+const WAKE_WATCH_MS = 60_000;
+const WAKE_LOOK_MS = 1_000;
+
+const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 type VirtualFolder = { ItemId?: string; CollectionType?: string; Locations?: string[] };
 // The upgrade worker writes paths as it sees them (/data/library/music/...);
@@ -204,6 +212,7 @@ export class JellyfinBridge {
   // undefined = not looked up yet, null = this server has no music library.
   private musicLibrary: string | null | undefined = undefined;
   private refreshPromise: Promise<void> | null = null;
+  private wakePromise: Promise<Archive> | null = null;
 
   private token(): string {
     if (this.inlineKey) return this.inlineKey.trim();
@@ -647,6 +656,43 @@ export class JellyfinBridge {
     this.indexInvalidationVersion++;
     this.stale = true;
     return true;
+  }
+
+  /**
+   * Whether there is an archive to play from. The machine that holds it sleeps
+   * when nobody needs it, so asking for music wakes it, and this waits as long
+   * as a player keeps its request open, the first look included. The watch goes
+   * on after that, and every caller in the meantime shares it, so one sleep
+   * costs one wake.
+   */
+  async ready(patienceMs = WAKE_PATIENCE_MS): Promise<Archive> {
+    const until = Date.now() + patienceMs;
+    if (await this.sourceOnline() !== false) return 'awake';
+    if (!this.wakeUrl) return 'asleep';
+    this.wakePromise ??= this.wakeAndWatch().finally(() => { this.wakePromise = null; });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const patience = new Promise<Archive>((resolve) => {
+      timer = setTimeout(() => resolve('waking'), Math.max(0, until - Date.now()));
+    });
+    try {
+      return await Promise.race([this.wakePromise, patience]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async wakeAndWatch(): Promise<Archive> {
+    try {
+      await this.wake();
+    } catch (err) {
+      console.error('Waking the archive:', (err as Error).message);
+      return 'asleep';
+    }
+    for (const until = Date.now() + WAKE_WATCH_MS; Date.now() < until;) {
+      await pause(WAKE_LOOK_MS);
+      if (await this.sourceOnline()) return 'awake';
+    }
+    return 'asleep';
   }
 
   async wake(): Promise<void> {

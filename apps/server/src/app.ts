@@ -1868,17 +1868,23 @@ const api: Record<string, (params: URLSearchParams) => unknown | Promise<unknown
       artist_id: artistIdForName(track.artists),
       album_name: albumDisplayName(track.album_id, track.album),
     };
+    // Only a song that is there is worth waking the archive for. The player
+    // also asks for missing ones, every minute for up to an hour.
+    const match = await resolveMatch(track).catch(() => null);
+    if (match && await jellyfin.ready() === 'waking') {
+      const detail = 'The music archive is waking up. Press play again in a moment';
+      return { available: false, reason: 'archive-offline', detail, wakeAvailable: true };
+    }
     const status = await jellyfin.status();
-    if (status.state !== 'ready') {
+    if (status.state !== 'ready' && (match || status.state !== 'archive-offline')) {
       return { available: false, reason: status.state, detail: status.detail, wakeAvailable: status.wakeAvailable };
     }
-    const match = await resolveMatch(track);
     if (!match) {
       // The most common reason a known track will not resolve is that the
       // file landed after Jellyfin's last scan. Kick one - rate limited so a
       // page full of genuinely-missing tracks cannot hammer the server - and
       // the retry a minute later succeeds instead of failing forever.
-      if (Date.now() - lastMissRefresh > 5 * 60 * 1000) {
+      if (status.state === 'ready' && Date.now() - lastMissRefresh > 5 * 60 * 1000) {
         lastMissRefresh = Date.now();
         void jellyfin.refreshLibrary().catch((err) => console.error('Jellyfin refresh:', (err as Error).message));
       }
@@ -3937,14 +3943,13 @@ async function route(req: Request, res: Reply): Promise<void> {
         res.writeHead(404, { 'content-type': 'text/plain' }).end('unknown track');
         return;
       }
-      const online = await jellyfin.sourceOnline();
-      if (online === false) {
-        res.writeHead(503, { 'content-type': 'text/plain', 'retry-after': '15' }).end('music archive is offline');
-        return;
-      }
       const match = await resolveMatch(track);
       if (!match) {
         res.writeHead(404, { 'content-type': 'text/plain' }).end('track not matched in Jellyfin');
+        return;
+      }
+      if (await jellyfin.ready() !== 'awake') {
+        res.writeHead(503, { 'content-type': 'text/plain', 'retry-after': '15' }).end('music archive is offline');
         return;
       }
       // Tie the upstream fetch to the browser connection: pause/disconnect
