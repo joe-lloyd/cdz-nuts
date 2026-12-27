@@ -606,7 +606,8 @@ handoff exists and an API key is supplied. On the Pi:
 The compose defaults expect Jellyfin on hasaki at `http://192.168.2.46:8096`, the music source
 at `192.168.2.34:2049`, and the existing wake endpoint at
 `http://192.168.2.23:7777/wake`. The machine with the music sleeps when nobody needs it.
-Pressing play wakes it, and the song starts once it is up, usually after ten seconds. Override `JELLYFIN_URL`,
+Pressing play on a song that is in it wakes it, and the song starts once it is up. When that takes longer than
+13 seconds, the player says so, and the next press plays. Override `JELLYFIN_URL`,
 `JELLYFIN_USER_ID`, `MUSIC_SOURCE_HOST`, `MUSIC_SOURCE_PORT`, or
 `ELIOT_WAKE_URL` when needed. `JELLYFIN_API_KEY_FILE` is also supported when a
 mounted secret file is preferable to an environment variable.
